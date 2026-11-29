@@ -59,8 +59,8 @@ Fixed
 - :func:`imod.prepare.c_leakage` swapped the horizontal and vertical
   conductivity in the radial resistance.
 - :func:`imod.prepare.linestring_to_trapezoid_zpolygons` swapped the bottom
-  elevations of the two vertices of each polygon. Clipped barriers made from
-  these polygons got a wrong bottom.
+  elevations of the two vertices of each polygon. All barriers made from these
+  polygons got the bottom of the other vertex, also when they were not clipped.
 - :func:`imod.idf.save` and :func:`imod.rasterio.save` kept only the last chunk
   of an array that was chunked along x or y.
 - :func:`imod.idf.open` and :func:`imod.rasterio.open` returned only the first
