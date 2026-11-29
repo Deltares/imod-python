@@ -30,6 +30,12 @@ CONNECTION_DIM = "connection_dim"
 OUTLET_DIM = "outlet_dim"
 LAKE_DIM = "lake_dim"
 
+# Outlet fields that MODFLOW 6 does not use, per outlet type (COUTTYPE).
+_UNUSED_OUTLET_VARS = {
+    "weir": ["outlet_roughness", "outlet_slope"],
+    "specified": ["outlet_invert", "outlet_width", "outlet_roughness", "outlet_slope"],
+}
+
 
 class LakeApi_Base(PackageBase):
     """
@@ -1018,6 +1024,13 @@ class Lake(BoundaryCondition):
             "outlet_slope",
         ]
         df = self.dataset[outlet_vars].to_dataframe()
+        # MODFLOW 6 needs all fields on each line. Write 0.0 for the fields that
+        # the outlet type does not use. Missing values that the outlet type uses
+        # stay NaN (an empty field), so that MODFLOW 6 reports them.
+        couttype = df["outlet_couttype"].str.lower()
+        for outlet_type, unused_vars in _UNUSED_OUTLET_VARS.items():
+            is_type = couttype == outlet_type
+            df.loc[is_type, unused_vars] = df.loc[is_type, unused_vars].fillna(0.0)
         df.insert(0, "outletno", np.arange(1, len(df) + 1))
         return df
 

@@ -218,6 +218,41 @@ def test_lake_write__outlets_column_order(tmp_path, naardermeer, ijsselmeer):
     assert expected in actual
 
 
+def test_lake_write__outlets_unused_fields(tmp_path, naardermeer, ijsselmeer):
+    """
+    MODFLOW 6 needs all eight fields on each outlet line. Fields that the
+    outlet type does not use get 0.0. A missing value that the outlet type
+    uses stays empty, so that MODFLOW 6 reports it.
+    """
+    weir = OutletWeir("Naardermeer", "IJsselmeer", invert=23.0, width=24.0)
+    specified = OutletSpecified("IJsselmeer", "Naardermeer", rate=1.0)
+    manning = OutletManning(
+        "Naardermeer",
+        "IJsselmeer",
+        invert=27.0,
+        width=28.0,
+        roughness=np.nan,
+        slope=30.0,
+    )
+    lake_package = Lake.from_lakes_and_outlets(
+        [naardermeer(), ijsselmeer()], [weir, specified, manning]
+    )
+
+    actual = mf_lake.write_and_read(lake_package, tmp_path, "lake-test")
+
+    # outletno lakein lakeout couttype invert width rough slope
+    expected = textwrap.dedent(
+        """\
+        begin outlets
+        1 1 2 weir 23.0 24.0 0.0 0.0
+        2 2 1 specified 0.0 0.0 0.0 0.0
+        3 1 2 manning 27.0 28.0  30.0
+        end outlets
+        """
+    )
+    assert expected in actual
+
+
 def test_lake_write_disv_three_lakes(tmp_path):
     """
     Create 6 connections.
@@ -552,8 +587,8 @@ def test_lake_rendering_transient_all_timeseries(basic_dis, tmp_path):
 
         begin outlets
         1 1 2 manning 0.0 2.0 3.0 4.0
-        2 2 1 specified
-        3 2 1 weir 0.0 0.0
+        2 2 1 specified 0.0 0.0 0.0 0.0
+        3 2 1 weir 0.0 0.0 0.0 0.0
         end outlets
 
 

@@ -29,7 +29,8 @@ Fixed
   MODFLOW 6 expects.
 - :class:`imod.mf6.Lake` wrote an outlets block that MODFLOW 6 could not read.
   The block now starts with the outlet number and has the width before the
-  roughness.
+  roughness. Fields that the outlet type does not use, for example the
+  roughness and slope of a WEIR outlet, are now 0.0 instead of empty.
 - :class:`imod.mf6.ImmobileStorageTransfer` wrote an empty ``COLUMNS`` value
   and no ``CIM`` prefix in the print format line of the options block.
 - :class:`imod.mf6.InitialConditions` with one constant start value per layer
