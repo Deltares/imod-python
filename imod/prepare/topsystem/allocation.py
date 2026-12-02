@@ -44,7 +44,7 @@ class ALLOCATION_OPTION(Enum):
     Examples
     --------
 
-    >>> from imod.prepare.topsystem import ALLOCATION_OPTION
+    >>> from imod.prepare.topsystem import ALLOCATION_OPTION, allocate_rch_cells
     >>> setting = ALLOCATION_OPTION.at_first_active
     >>> allocated = allocate_rch_cells(setting, active, rate)
     """
@@ -221,7 +221,7 @@ def allocate_drn_cells(
 
     >>> from imod.prepare.topsystem import ALLOCATION_OPTION, allocate_drn_cells
     >>> setting = ALLOCATION_OPTION.at_elevation
-    >>> allocated = allocate_drn_cells(setting, active, top, bottom, stage, drain_elevation)
+    >>> allocated = allocate_drn_cells(setting, active, top, bottom, drain_elevation)
     """
     match allocation_option:
         case ALLOCATION_OPTION.first_active_to_elevation:
