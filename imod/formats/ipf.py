@@ -28,9 +28,33 @@ def _infer_delimwhitespace(line: str, ncol: int) -> tuple[bool, bool]:
     return delimiter_info.has_whitespace, delimiter_info.has_expected_cols
 
 
-def _read_ipf(
+def read_ipf(
     path: pathlib.Path | str, kwargs: dict[str, Any] | None = None
 ) -> tuple[pd.DataFrame, int, str]:
+    r"""
+    Read a single IPF file, without reading its associated (TXT) files.
+
+    Unlike :func:`imod.formats.ipf.read`, this returns the IPF table as is,
+    together with the information needed to find its associated files.
+
+    Parameters
+    ----------
+    path : pathlib.Path or str
+        Path to the IPF file.
+    kwargs : dict, optional
+        Dictionary containing the ``pandas.read_csv()`` keyword arguments for the
+        IPF file (e.g. `{"sep": "\s+"}`).
+
+    Returns
+    -------
+    df : pandas.DataFrame
+        The IPF table.
+    indexcol : int
+        Number of the column, counting from 1, that holds the names of the
+        associated files. 0 if the IPF file has no associated files.
+    ext : str
+        File extension of the associated files, e.g. ``"txt"``.
+    """
     path = pathlib.Path(path)
     if kwargs is None:
         kwargs = {}
@@ -78,6 +102,10 @@ def _read_ipf(
     return df, int(indexcol), ext
 
 
+# Kept as an alias for backward compatibility: external code uses the old name.
+_read_ipf = read_ipf
+
+
 def _read(
     path: pathlib.Path,
     kwargs: dict[str, Any] | None = None,
@@ -101,7 +129,7 @@ def _read(
     -------
     pandas.DataFrame
     """
-    df, indexcol, ext = _read_ipf(path, kwargs)
+    df, indexcol, ext = read_ipf(path, kwargs)
     # See if reading associated files is necessary
     if indexcol > 1:
         colnames = df.columns
