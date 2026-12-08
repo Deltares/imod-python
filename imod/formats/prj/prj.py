@@ -1086,7 +1086,7 @@ def _read_package_ipf(
 
         # Ensure the columns are identifiable.
         path = Path(entry["path"])
-        ipf_df, indexcol, ext = _try_read_with_func(imod.ipf._read_ipf, path)
+        ipf_df, indexcol, ext = _try_read_with_func(imod.ipf.read_ipf, path)
         nrow = ipf_df.shape[0]
         if nrow == 0:
             log_message = f"IPF file {path} contains no data. Skipping."

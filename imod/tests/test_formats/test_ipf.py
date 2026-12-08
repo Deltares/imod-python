@@ -160,6 +160,22 @@ def test_read__space(write_basic_ipf, tmp_path):
     assert df.iloc[1, 3] == "Den Bosch"
 
 
+def test_read_ipf(write_basic_ipf, tmp_path):
+    path = tmp_path / "basic_read_ipf.ipf"
+    write_basic_ipf(path, ",")
+    df, indexcol, ext = ipf.read_ipf(path)
+    assert isinstance(df, pd.DataFrame)
+    assert list(df) == ["X", "Y", "Z", "City of Holland"]
+    assert len(df) == 2
+    assert df.iloc[1, 3] == "Den Bosch"
+    assert indexcol == 0
+    assert ext == "TXT"
+
+
+def test_read_ipf__private_alias():
+    assert ipf._read_ipf is ipf.read_ipf
+
+
 def test_read_list(write_basic_ipf, tmp_path):
     path1 = tmp_path / "basic_comma1.ipf"
     path2 = tmp_path / "basic_space1.ipf"
