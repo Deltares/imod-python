@@ -135,6 +135,44 @@ def _average_all(
     return out
 
 
+def _interp_rows(
+    x: NDArray[np.float64], xp: NDArray[np.float64], fp: NDArray[np.float64]
+) -> NDArray[np.float64]:
+    """
+    Linear interpolation of multi-row ``fp`` at query points ``x``.
+
+    ``xp`` must be strictly increasing (no duplicates). Holds the first or
+    last station's value constant for queries outside ``[xp[0], xp[-1]]``.
+
+    Parameters
+    ----------
+    x: np.ndarray
+        Shape ``(npoint,)``. Query chainages.
+    xp: np.ndarray
+        Shape ``(nstation,)``. Station chainages, strictly increasing.
+    fp: np.ndarray
+        Shape ``(nperiod, nstation)``. Station values per period.
+
+    Returns
+    -------
+    np.ndarray
+        Shape ``(nperiod, npoint)``.
+    """
+    if xp.size == 1:
+        return np.broadcast_to(fp[:, [0]], (fp.shape[0], x.size))
+
+    x_clipped = np.clip(x, xp[0], xp[-1])
+    idx = np.searchsorted(xp, x_clipped, side="right") - 1
+    idx = np.clip(idx, 0, xp.size - 2)
+    x0 = xp[idx]
+    x1 = xp[idx + 1]
+    span = x1 - x0
+    t = np.where(span > 0, (x_clipped - x0) / np.where(span > 0, span, 1.0), 0.0)
+    f0 = fp[:, idx]
+    f1 = fp[:, idx + 1]
+    return f0 + t[np.newaxis, :] * (f1 - f0)
+
+
 def build_forcing(net: PackedNetwork, edges: NDArray[np.datetime64]) -> Forcing:
     """
     Time-average and assemble per-segment chainage stations.
@@ -211,47 +249,45 @@ def build_forcing(net: PackedNetwork, edges: NDArray[np.datetime64]) -> Forcing:
             )
         cp_order = cp_idx[np.argsort(cp.chainage[cp_idx], kind="stable")]
         cp_distance = cp.chainage[cp_order]
-        nperiod = edges.size - 1
-        for i in struct_idx:
-            dist = float(st.chainage[i])
-            bottom_i = np.array(
-                [
-                    np.interp(dist, cp_distance, cp_bottom[p, cp_order])
-                    for p in range(nperiod)
-                ]
+        if struct_idx.size > 0:
+            # Vectorized over every structure on this segment and every
+            # period at once, reusing the same linear-interpolation
+            # primitive as interpolate_forcing (no per-period Python loop).
+            struct_distance = st.chainage[struct_idx]
+            bottom_cols = _interp_rows(
+                struct_distance, cp_distance, cp_bottom[:, cp_order]
             )
-            resistance_i = np.array(
-                [
-                    np.interp(dist, cp_distance, cp_resistance[p, cp_order])
-                    for p in range(nperiod)
-                ]
+            resistance_cols = _interp_rows(
+                struct_distance, cp_distance, cp_resistance[:, cp_order]
             )
-            factor_i = np.array(
-                [
-                    np.interp(dist, cp_distance, cp_factor[p, cp_order])
-                    for p in range(nperiod)
-                ]
+            factor_cols = _interp_rows(
+                struct_distance, cp_distance, cp_factor[:, cp_order]
             )
-            rows.append(
-                (
-                    dist,
-                    SIDE_UPSTREAM,
-                    st_stage_up[:, i],
-                    bottom_i,
-                    resistance_i,
-                    factor_i,
+            for j, i in enumerate(struct_idx):
+                dist = float(st.chainage[i])
+                bottom_i = bottom_cols[:, j]
+                resistance_i = resistance_cols[:, j]
+                factor_i = factor_cols[:, j]
+                rows.append(
+                    (
+                        dist,
+                        SIDE_UPSTREAM,
+                        st_stage_up[:, i],
+                        bottom_i,
+                        resistance_i,
+                        factor_i,
+                    )
                 )
-            )
-            rows.append(
-                (
-                    dist,
-                    SIDE_DOWNSTREAM,
-                    st_stage_down[:, i],
-                    bottom_i,
-                    resistance_i,
-                    factor_i,
+                rows.append(
+                    (
+                        dist,
+                        SIDE_DOWNSTREAM,
+                        st_stage_down[:, i],
+                        bottom_i,
+                        resistance_i,
+                        factor_i,
+                    )
                 )
-            )
 
         rows.sort(key=lambda row: (row[0], row[1]))
         for dist, _, stage_col, bottom_col, resistance_col, factor_col in rows:
@@ -285,44 +321,6 @@ def _dedup_last(chainage: NDArray[np.float64]) -> NDArray[np.bool_]:
     mask = np.ones(chainage.shape[0], dtype=np.bool_)
     mask[:-1] = chainage[1:] != chainage[:-1]
     return mask
-
-
-def _interp_rows(
-    x: NDArray[np.float64], xp: NDArray[np.float64], fp: NDArray[np.float64]
-) -> NDArray[np.float64]:
-    """
-    Linear interpolation of multi-row ``fp`` at query points ``x``.
-
-    ``xp`` must be strictly increasing (no duplicates). Holds the first or
-    last station's value constant for queries outside ``[xp[0], xp[-1]]``.
-
-    Parameters
-    ----------
-    x: np.ndarray
-        Shape ``(npoint,)``. Query chainages.
-    xp: np.ndarray
-        Shape ``(nstation,)``. Station chainages, strictly increasing.
-    fp: np.ndarray
-        Shape ``(nperiod, nstation)``. Station values per period.
-
-    Returns
-    -------
-    np.ndarray
-        Shape ``(nperiod, npoint)``.
-    """
-    if xp.size == 1:
-        return np.broadcast_to(fp[:, [0]], (fp.shape[0], x.size))
-
-    x_clipped = np.clip(x, xp[0], xp[-1])
-    idx = np.searchsorted(xp, x_clipped, side="right") - 1
-    idx = np.clip(idx, 0, xp.size - 2)
-    x0 = xp[idx]
-    x1 = xp[idx + 1]
-    span = x1 - x0
-    t = np.where(span > 0, (x_clipped - x0) / np.where(span > 0, span, 1.0), 0.0)
-    f0 = fp[:, idx]
-    f1 = fp[:, idx + 1]
-    return f0 + t[np.newaxis, :] * (f1 - f0)
 
 
 def interpolate_forcing(

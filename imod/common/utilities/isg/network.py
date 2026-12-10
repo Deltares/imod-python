@@ -545,6 +545,40 @@ def _pack_structures(isg: "ISG[Any]") -> StructureSeries:
     )
 
 
+def _validate_chainage_uniqueness(
+    isg: "ISG[Any]", calc_points: CalcPointSeries, structures: StructureSeries
+) -> None:
+    """
+    Reject a structure sharing its chainage with another structure, or with
+    a calculation point, on the same segment.
+
+    :func:`~imod.common.utilities.isg.forcing.interpolate_forcing` resolves a
+    structure's duplicated upstream/downstream stage stations by
+    deduplicating on chainage per segment; that scheme silently mis-assigns
+    stage if more than one structure (or a structure and a calculation
+    point) ever shared an exact chainage, so the precondition is enforced
+    here instead of left undocumented.
+    """
+    source = _source(isg)
+    nseg = len(isg)
+    for segment in range(nseg):
+        struct_chainage = structures.chainage[structures.segment == segment]
+        if struct_chainage.size == 0:
+            continue
+        sorted_struct = np.sort(struct_chainage)
+        if sorted_struct.size > 1 and np.any(np.diff(sorted_struct) == 0.0):
+            raise ValueError(
+                f"{source}: {_segment_label(isg, segment)} has more than "
+                "one structure at the same chainage."
+            )
+        calc_chainage = calc_points.chainage[calc_points.segment == segment]
+        if np.any(np.isin(struct_chainage, calc_chainage)):
+            raise ValueError(
+                f"{source}: {_segment_label(isg, segment)} has a structure "
+                "at the same chainage as a calculation point."
+            )
+
+
 def pack_network(isg: "ISG[Any]") -> PackedNetwork:
     """
     Validate an ISG river network and pack it into typed arrays.
@@ -555,7 +589,11 @@ def pack_network(isg: "ISG[Any]") -> PackedNetwork:
     values must be finite, resistance must be strictly positive and the
     infiltration factor must lie in ``[0, 1]``. A network mixing 1-D and 2-D
     cross-section profiles, or malformed segment geometry (fewer than two
-    vertices, non-finite coordinates, or zero length), is rejected.
+    vertices, non-finite coordinates, or zero length), is rejected. A
+    structure sharing its chainage with another structure, or with a
+    calculation point, on the same segment is rejected, since forcing
+    interpolation (see :mod:`imod.common.utilities.isg.forcing`) relies on a
+    structure's chainage being unique on its segment.
 
     Parameters
     ----------
@@ -577,6 +615,7 @@ def pack_network(isg: "ISG[Any]") -> PackedNetwork:
     sections = _pack_sections(isg)
     calc_points = _pack_calc_points(isg)
     structures = _pack_structures(isg)
+    _validate_chainage_uniqueness(isg, calc_points, structures)
     return PackedNetwork(
         geometry=geometry,
         sections=sections,

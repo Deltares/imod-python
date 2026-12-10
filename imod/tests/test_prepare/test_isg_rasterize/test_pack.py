@@ -98,6 +98,43 @@ def test_missing_calc_points_raises() -> None:
         pack_network(model)
 
 
+def test_duplicate_structure_chainage_raises() -> None:
+    # Two structures at the same chainage (50.0) on the same segment would
+    # make interpolate_forcing's chainage deduplication silently pick only
+    # one of them; pack_network must reject this instead.
+    model = make_single_segment_isg(
+        nstw=2,
+        istw=1,
+        ist1_n=(2, 2),
+        ist1_iref=(1, 3),
+        ist1_dist=(50.0, 50.0),
+        ist1_cname=("Weir 1", "Weir 2"),
+        ist2_idate=(20200101, 20200201, 20200101, 20200201),
+        ist2_wlvl_up=(4.0, 4.5, 4.0, 4.5),
+        ist2_wlvl_dwn=(3.0, 3.5, 3.0, 3.5),
+    )
+    with pytest.raises(ValueError, match="more than one structure"):
+        pack_network(model)
+
+
+def test_structure_at_calc_point_chainage_raises() -> None:
+    # A structure at the same chainage as a calculation point (0.0) is
+    # equally ambiguous for forcing interpolation.
+    model = make_single_segment_isg(
+        nstw=1,
+        istw=1,
+        ist1_n=(2,),
+        ist1_iref=(1,),
+        ist1_dist=(0.0,),
+        ist1_cname=("Weir 1",),
+        ist2_idate=(20200101, 20200201),
+        ist2_wlvl_up=(4.0, 4.5),
+        ist2_wlvl_dwn=(3.0, 3.5),
+    )
+    with pytest.raises(ValueError, match="same chainage as a calculation point"):
+        pack_network(model)
+
+
 def test_duplicate_timestamp_raises() -> None:
     model = make_single_segment_isg(
         idate=(20200101, 20200101, 20200101, 20200201),
