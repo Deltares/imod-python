@@ -1,0 +1,472 @@
+"""
+Per-period aggregation of footprint contributions onto grid cells.
+
+Every contribution (a 1-D footprint sample, or in future a 2-D pixel piece)
+has a static *wetting level* relative to a per-period *base* level, a
+conductance coefficient and a forcing *row* holding its per-period base,
+stage, resistance and infiltration factor. A contribution is wet in a period
+if and only if ``level < stage - base`` (strictly; equality is dry) and
+``stage > gate``. A wet contribution adds conductance ``coef / resistance``
+to its cell, and the cell accumulates conductance-weighted stage and factor.
+The static cell bottom is the lowest ``base + level`` that is wet in any
+period.
+
+Contributions with constant forcing per group are grouped by
+``(cell, row, gate)`` and sorted by level (:func:`aggregate_contributions`).
+Within a group the forcing is identical, so per period one binary search over
+the sorted levels and a prefix sum of the coefficients give the group's wet
+conductance exactly; the lowest wet level is the group's first level.
+
+Plugging in sources:
+
+* 1-D footprint (:func:`aggregate_periods`): forcing (BTML, stage,
+  resistance, factor) varies linearly along the chainage, so samples rarely
+  share forcing and sorted groups would not be exact. Each sample is
+  therefore evaluated per period with forcing interpolated exactly at its
+  chainage from static station weights
+  (:func:`~imod.common.utilities.isg.forcing.station_weights`), in a Numba
+  kernel; ``base`` = interpolated BTML, ``level`` = profile height above the
+  section minimum, ``coef`` = sloped sample area.
+* 2-D pixels (Task 6): build :class:`Contributions` with one forcing row per
+  section (``base = 0``, ``stage``/``resistance``/``factor`` the section's
+  conductance-weighted centerline forcing), ``level`` = pixel bottom,
+  ``coef = area / |Zp|`` (``area`` for ``Zp == 0``), and ``gate = HREF`` for
+  negative-Zp flood pieces (``-inf`` otherwise). The ``(cell, row, gate)``
+  grouping then equals ``(cell, section, flood)``. Call
+  :func:`aggregate_contributions`.
+* Vertical walls (Task 5): build :class:`PartialSums` directly with
+  ``bottom = +inf`` and combine with :func:`merge`.
+
+Spatial chunks are combined with :func:`merge` and converted to the output
+dataset with :func:`finalize`.
+"""
+
+from typing import NamedTuple
+
+import numba
+import numpy as np
+import xarray as xr
+from numpy.typing import NDArray
+
+from imod.common.utilities.isg.forcing import (
+    SIDE_DOWNSTREAM,
+    Forcing,
+    station_weights,
+)
+from imod.common.utilities.isg.profile1d import Samples
+from imod.common.utilities.isg.validation import GridSpec
+from imod.logging import logger
+
+
+class PartialSums(NamedTuple):
+    """
+    Additive per-cell sums for a set of periods.
+
+    Cells use the flat row-major index ``row * ncol + col`` into the target
+    grid, with ``row``/``col`` following the order of the target grid's
+    ``y``/``x`` coordinates.
+
+    Parameters
+    ----------
+    cond: np.ndarray
+        Shape ``(n_period, n_cell)``. Sum of wet conductance.
+    stage_w: np.ndarray
+        Shape ``(n_period, n_cell)``. Sum of conductance times stage.
+    factor_w: np.ndarray
+        Shape ``(n_period, n_cell)``. Sum of conductance times infiltration
+        factor.
+    bottom: np.ndarray
+        Shape ``(n_cell,)``. Lowest level wet in any period; ``+inf`` if
+        none.
+    """
+
+    cond: NDArray[np.float64]
+    stage_w: NDArray[np.float64]
+    factor_w: NDArray[np.float64]
+    bottom: NDArray[np.float64]
+
+
+class RowForcing(NamedTuple):
+    """
+    Per-period forcing rows referenced by :class:`Contributions`.
+
+    Parameters
+    ----------
+    base: np.ndarray
+        Shape ``(n_period, n_row)``. Level added to a contribution's level
+        to obtain its absolute wetting level.
+    stage: np.ndarray
+        Shape ``(n_period, n_row)``.
+    resistance: np.ndarray
+        Shape ``(n_period, n_row)``. Strictly positive.
+    factor: np.ndarray
+        Shape ``(n_period, n_row)``. Infiltration factor.
+    """
+
+    base: NDArray[np.float64]
+    stage: NDArray[np.float64]
+    resistance: NDArray[np.float64]
+    factor: NDArray[np.float64]
+
+
+class Contributions(NamedTuple):
+    """
+    Static contributions to cells, each referencing a forcing row.
+
+    Parameters
+    ----------
+    cell: np.ndarray
+        Shape ``(n,)``, int64. Flat cell index, see :class:`PartialSums`.
+    row: np.ndarray
+        Shape ``(n,)``, int64. Index into the :class:`RowForcing` rows.
+    level: np.ndarray
+        Shape ``(n,)``. Wetting level relative to the row's ``base``.
+    coef: np.ndarray
+        Shape ``(n,)``. Conductance coefficient; a wet contribution adds
+        ``coef / resistance``.
+    gate: np.ndarray
+        Shape ``(n,)``. The contribution can only be wet while
+        ``stage > gate``; ``-inf`` for no gate. Must not be NaN.
+    """
+
+    cell: NDArray[np.int64]
+    row: NDArray[np.int64]
+    level: NDArray[np.float64]
+    coef: NDArray[np.float64]
+    gate: NDArray[np.float64]
+
+
+def empty_sums(n_period: int, n_cell: int) -> PartialSums:
+    """Partial sums without any contribution."""
+    return PartialSums(
+        cond=np.zeros((n_period, n_cell)),
+        stage_w=np.zeros((n_period, n_cell)),
+        factor_w=np.zeros((n_period, n_cell)),
+        bottom=np.full(n_cell, np.inf),
+    )
+
+
+@numba.njit(cache=True)
+def _group_prefix(
+    ptr: NDArray[np.int64], coef: NDArray[np.float64]
+) -> NDArray[np.float64]:
+    """Prefix sums restarting per group: ``out[i] = sum(coef[ptr[g]:i])``."""
+    out = np.empty(coef.size + ptr.size - 1, dtype=np.float64)
+    for g in range(ptr.size - 1):
+        total = 0.0
+        offset = g
+        for i in range(ptr[g], ptr[g + 1]):
+            out[i + offset] = total
+            total += coef[i]
+        out[ptr[g + 1] + offset] = total
+    return out
+
+
+@numba.njit(parallel=True, cache=True)
+def _evaluate_groups(
+    ptr: NDArray[np.int64],
+    cell: NDArray[np.int64],
+    row: NDArray[np.int64],
+    gate: NDArray[np.float64],
+    level: NDArray[np.float64],
+    prefix: NDArray[np.float64],
+    base: NDArray[np.float64],
+    stage: NDArray[np.float64],
+    resistance: NDArray[np.float64],
+    factor: NDArray[np.float64],
+    n_cell: int,
+) -> tuple[
+    NDArray[np.float64], NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]
+]:
+    """
+    Wet conductance, weighted stage/factor and lowest wet level per period.
+
+    Group ``g`` owns sorted levels ``level[ptr[g]:ptr[g + 1]]`` and prefix
+    sums ``prefix[ptr[g] + g : ptr[g + 1] + g + 1]``; ``cell``, ``row`` and
+    ``gate`` are per group.
+    """
+    n_period = stage.shape[0]
+    n_group = ptr.size - 1
+    cond = np.zeros((n_period, n_cell))
+    stage_w = np.zeros((n_period, n_cell))
+    factor_w = np.zeros((n_period, n_cell))
+    bottom = np.full((n_period, n_cell), np.inf)
+    for p in numba.prange(n_period):
+        for g in range(n_group):
+            r = row[g]
+            s = stage[p, r]
+            if not s > gate[g]:
+                continue
+            threshold = s - base[p, r]
+            # Binary search: count of levels strictly below threshold.
+            lo = ptr[g]
+            hi = ptr[g + 1]
+            while lo < hi:
+                mid = (lo + hi) // 2
+                if level[mid] < threshold:
+                    lo = mid + 1
+                else:
+                    hi = mid
+            if lo == ptr[g]:
+                continue
+            c = (prefix[lo + g] - prefix[ptr[g] + g]) / resistance[p, r]
+            k = cell[g]
+            cond[p, k] += c
+            stage_w[p, k] += c * s
+            factor_w[p, k] += c * factor[p, r]
+            z = base[p, r] + level[ptr[g]]
+            if z < bottom[p, k]:
+                bottom[p, k] = z
+    return cond, stage_w, factor_w, bottom
+
+
+def aggregate_contributions(
+    contributions: Contributions, rows: RowForcing, n_cell: int
+) -> PartialSums:
+    """
+    Aggregate contributions per cell and period.
+
+    Parameters
+    ----------
+    contributions: Contributions
+        Static contributions referencing rows of ``rows``.
+    rows: RowForcing
+        Per-period forcing rows, shape ``(n_period, n_row)``.
+    n_cell: int
+        Number of cells in the (flat) target grid.
+
+    Returns
+    -------
+    PartialSums
+    """
+    n_period = rows.stage.shape[0]
+    if contributions.cell.size == 0:
+        return empty_sums(n_period, n_cell)
+    order = np.lexsort(
+        (contributions.level, contributions.gate, contributions.row, contributions.cell)
+    )
+    cell = contributions.cell[order]
+    row = contributions.row[order]
+    gate = contributions.gate[order]
+    level = np.ascontiguousarray(contributions.level[order], dtype=np.float64)
+    coef = np.ascontiguousarray(contributions.coef[order], dtype=np.float64)
+
+    new = np.ones(cell.size, dtype=np.bool_)
+    new[1:] = (cell[1:] != cell[:-1]) | (row[1:] != row[:-1]) | (gate[1:] != gate[:-1])
+    start = np.flatnonzero(new)
+    ptr = np.concatenate((start, [cell.size])).astype(np.int64)
+    prefix = _group_prefix(ptr, coef)
+    cond, stage_w, factor_w, bottom = _evaluate_groups(
+        ptr,
+        cell[start].astype(np.int64),
+        row[start].astype(np.int64),
+        gate[start].astype(np.float64),
+        level,
+        prefix,
+        np.ascontiguousarray(rows.base, dtype=np.float64),
+        np.ascontiguousarray(rows.stage, dtype=np.float64),
+        np.ascontiguousarray(rows.resistance, dtype=np.float64),
+        np.ascontiguousarray(rows.factor, dtype=np.float64),
+        n_cell,
+    )
+    return PartialSums(
+        cond=cond,
+        stage_w=stage_w,
+        factor_w=factor_w,
+        bottom=bottom.min(axis=0, initial=np.inf),
+    )
+
+
+@numba.njit(parallel=True, cache=True)
+def _evaluate_samples(
+    cell: NDArray[np.int64],
+    level: NDArray[np.float64],
+    coef: NDArray[np.float64],
+    lower: NDArray[np.int64],
+    upper: NDArray[np.int64],
+    t: NDArray[np.float64],
+    base: NDArray[np.float64],
+    stage: NDArray[np.float64],
+    resistance: NDArray[np.float64],
+    factor: NDArray[np.float64],
+    n_cell: int,
+) -> tuple[
+    NDArray[np.float64], NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]
+]:
+    """
+    As :func:`_evaluate_groups`, but per sample with forcing interpolated
+    between stations ``lower`` and ``upper`` with weight ``t``.
+    """
+    n_period = stage.shape[0]
+    cond = np.zeros((n_period, n_cell))
+    stage_w = np.zeros((n_period, n_cell))
+    factor_w = np.zeros((n_period, n_cell))
+    bottom = np.full((n_period, n_cell), np.inf)
+    for p in numba.prange(n_period):
+        for i in range(cell.size):
+            a = lower[i]
+            b = upper[i]
+            w = t[i]
+            s = (1.0 - w) * stage[p, a] + w * stage[p, b]
+            z0 = (1.0 - w) * base[p, a] + w * base[p, b]
+            if not level[i] < s - z0:
+                continue
+            r = (1.0 - w) * resistance[p, a] + w * resistance[p, b]
+            c = coef[i] / r
+            k = cell[i]
+            cond[p, k] += c
+            stage_w[p, k] += c * s
+            factor_w[p, k] += c * ((1.0 - w) * factor[p, a] + w * factor[p, b])
+            z = z0 + level[i]
+            if z < bottom[p, k]:
+                bottom[p, k] = z
+    return cond, stage_w, factor_w, bottom
+
+
+def aggregate_periods(samples: Samples, forcing: Forcing, n_cell: int) -> PartialSums:
+    """
+    Aggregate 1-D footprint samples per cell and period.
+
+    Forcing is interpolated exactly at each sample's ``(segment, chainage)``;
+    a sample exactly at a structure's chainage uses the downstream stage. A
+    sample's wetting level is its interpolated BTML plus
+    ``samples.level_rel``; it is wet if ``level_rel < stage - BTML``
+    (strictly). Because forcing varies along the chainage, samples generally
+    do not share forcing, so they are evaluated individually per period
+    rather than through sorted groups and prefix sums.
+
+    Parameters
+    ----------
+    samples: Samples
+        Footprint samples from
+        :func:`~imod.common.utilities.isg.profile1d.sample_1d_footprint`.
+    forcing: Forcing
+        Time-averaged forcing stations.
+    n_cell: int
+        Number of cells in the (flat) target grid.
+
+    Returns
+    -------
+    PartialSums
+    """
+    n_period = forcing.stage.shape[0]
+    n = samples.cell.size
+    if n == 0:
+        return empty_sums(n_period, n_cell)
+    lower, upper, t = station_weights(
+        forcing,
+        samples.seg,
+        samples.chainage,
+        np.full(n, SIDE_DOWNSTREAM, dtype=np.int64),
+    )
+    cond, stage_w, factor_w, bottom = _evaluate_samples(
+        np.ascontiguousarray(samples.cell, dtype=np.int64),
+        np.ascontiguousarray(samples.level_rel, dtype=np.float64),
+        np.ascontiguousarray(samples.area, dtype=np.float64),
+        lower,
+        upper,
+        t,
+        np.ascontiguousarray(forcing.bottom, dtype=np.float64),
+        np.ascontiguousarray(forcing.stage, dtype=np.float64),
+        np.ascontiguousarray(forcing.resistance, dtype=np.float64),
+        np.ascontiguousarray(forcing.factor, dtype=np.float64),
+        n_cell,
+    )
+    return PartialSums(
+        cond=cond,
+        stage_w=stage_w,
+        factor_w=factor_w,
+        bottom=bottom.min(axis=0, initial=np.inf),
+    )
+
+
+def merge(a: PartialSums, b: PartialSums) -> PartialSums:
+    """
+    Combine partial sums of the same periods and cells.
+
+    Conductance and weighted sums add; the bottom is the elementwise minimum.
+    """
+    return PartialSums(
+        cond=a.cond + b.cond,
+        stage_w=a.stage_w + b.stage_w,
+        factor_w=a.factor_w + b.factor_w,
+        bottom=np.minimum(a.bottom, b.bottom),
+    )
+
+
+def finalize(
+    sums: PartialSums,
+    grid: GridSpec,
+    template: xr.DataArray,
+    time: NDArray[np.datetime64],
+) -> xr.Dataset:
+    """
+    Convert partial sums into the rasterized dataset.
+
+    Stage and infiltration factor are the conductance-weighted means.
+    Dry cell-periods (zero conductance) are NaN in all time-varying fields;
+    cells never wet have a NaN bottom. A weighted stage below the static
+    bottom is clipped up to the bottom and the number of clipped wet
+    cell-periods is logged.
+
+    Parameters
+    ----------
+    sums: PartialSums
+        Sums for all cells of ``grid`` and all periods.
+    grid: GridSpec
+        Validated geometry of ``template``.
+    template: xr.DataArray
+        Target grid; its ``x``/``y`` coordinates and scalar coordinates (e.g.
+        ``dx``, ``dy``) are preserved.
+    time: np.ndarray
+        Shape ``(n_period,)``. Period start times.
+
+    Returns
+    -------
+    xr.Dataset
+        ``conductance``, ``stage`` and ``infiltration_factor`` with dims
+        ``(time, y, x)``; ``bottom_elevation`` with dims ``(y, x)``.
+
+    Raises
+    ------
+    ValueError
+        If a wet cell has no finite bottom elevation.
+    """
+    n_period = sums.cond.shape[0]
+    cond = sums.cond
+    wet = cond > 0.0
+    wet_any = wet.any(axis=0)
+    missing = wet_any & ~np.isfinite(sums.bottom)
+    if missing.any():
+        raise ValueError(
+            f"{int(missing.sum())} wet cell(s) have no finite bottom elevation; "
+            f"first flat cell index: {int(np.flatnonzero(missing)[0])}."
+        )
+    bottom = np.where(wet_any, sums.bottom, np.nan)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        stage = np.where(wet, sums.stage_w / cond, np.nan)
+        factor = np.where(wet, sums.factor_w / cond, np.nan)
+    clipped = wet & (stage < bottom[np.newaxis, :])
+    nclipped = int(clipped.sum())
+    if nclipped > 0:
+        stage = np.where(clipped, bottom[np.newaxis, :], stage)
+        logger.info(
+            f"Clipped stage up to bottom elevation at {nclipped} wet cell-period(s)."
+        )
+
+    shape3d = (n_period, grid.nrow, grid.ncol)
+    coords = {
+        name: coord
+        for name, coord in template.coords.items()
+        if set(coord.dims) <= {"y", "x"}
+    }
+    dims3d = ("time", "y", "x")
+    return xr.Dataset(
+        {
+            "conductance": (dims3d, np.where(wet, cond, np.nan).reshape(shape3d)),
+            "stage": (dims3d, stage.reshape(shape3d)),
+            "infiltration_factor": (dims3d, factor.reshape(shape3d)),
+            "bottom_elevation": (("y", "x"), bottom.reshape(grid.nrow, grid.ncol)),
+        },
+        coords={**coords, "time": np.asarray(time, dtype="datetime64[ns]")},
+    )

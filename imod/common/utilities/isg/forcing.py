@@ -343,6 +343,52 @@ def _station_weights(
     return idx, t
 
 
+def station_weights(
+    forcing: Forcing,
+    seg: NDArray[np.int64],
+    chainage: NDArray[np.float64],
+    side: NDArray[np.int64],
+) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.float64]]:
+    """
+    Global bracketing stations and linear weights for sample points.
+
+    A property at point ``i`` and period ``p`` is
+    ``(1 - t[i]) * values[p, lower[i]] + t[i] * values[p, upper[i]]``, for
+    any of the station arrays of ``forcing``. The weights are static, so
+    they can be computed once and reused for every period. See
+    :func:`interpolate_forcing` for the interpolation rules and parameters.
+
+    Returns
+    -------
+    lower: np.ndarray
+        Shape ``(npoint,)``, int64. Global station index.
+    upper: np.ndarray
+        Shape ``(npoint,)``, int64. Global station index.
+    t: np.ndarray
+        Shape ``(npoint,)``. Weight of ``upper``, in ``[0, 1]``.
+    """
+    seg = np.asarray(seg, dtype=np.int64)
+    chainage = np.asarray(chainage, dtype=np.float64)
+    side = np.asarray(side, dtype=np.int64)
+    lower = np.empty(seg.size, dtype=np.int64)
+    upper = np.empty(seg.size, dtype=np.int64)
+    t = np.empty(seg.size, dtype=np.float64)
+
+    order = np.argsort(seg, kind="stable")
+    segments, first = np.unique(seg[order], return_index=True)
+    bounds = np.append(first, seg.size)
+    for segment, a, b in zip(segments, bounds[:-1], bounds[1:]):
+        points = order[a:b]
+        start, stop = forcing.seg_offsets[segment], forcing.seg_offsets[segment + 1]
+        idx, weight = _station_weights(
+            chainage[points], side[points], forcing.chainage[start:stop]
+        )
+        lower[points] = start + idx
+        upper[points] = start + np.minimum(idx + 1, stop - start - 1)
+        t[points] = weight
+    return lower, upper, t
+
+
 def interpolate_forcing(
     forcing: Forcing,
     seg: NDArray[np.int64],
@@ -388,34 +434,11 @@ def interpolate_forcing(
     factor: np.ndarray
         Shape ``(nperiod, npoint)``.
     """
-    seg = np.asarray(seg, dtype=np.int64)
-    chainage = np.asarray(chainage, dtype=np.float64)
-    side = np.asarray(side, dtype=np.int64)
-    npoint = seg.size
-    nperiod = forcing.stage.shape[0]
-
-    stage = np.empty((nperiod, npoint), dtype=np.float64)
-    bottom = np.empty((nperiod, npoint), dtype=np.float64)
-    resistance = np.empty((nperiod, npoint), dtype=np.float64)
-    factor = np.empty((nperiod, npoint), dtype=np.float64)
-
-    for segment in np.unique(seg):
-        mask = seg == segment
-        start, stop = forcing.seg_offsets[segment], forcing.seg_offsets[segment + 1]
-        seg_chainage = forcing.chainage[start:stop]
-        seg_stage = forcing.stage[:, start:stop]
-        seg_bottom = forcing.bottom[:, start:stop]
-        seg_resistance = forcing.resistance[:, start:stop]
-        seg_factor = forcing.factor[:, start:stop]
-
-        idx, t = _station_weights(chainage[mask], side[mask], seg_chainage)
-        upper = np.minimum(idx + 1, seg_chainage.size - 1)
-        for out, values in (
-            (stage, seg_stage),
-            (bottom, seg_bottom),
-            (resistance, seg_resistance),
-            (factor, seg_factor),
-        ):
-            out[:, mask] = (1.0 - t) * values[:, idx] + t * values[:, upper]
-
-    return stage, bottom, resistance, factor
+    lower, upper, t = station_weights(forcing, seg, chainage, side)
+    w0 = 1.0 - t
+    return (
+        w0 * forcing.stage[:, lower] + t * forcing.stage[:, upper],
+        w0 * forcing.bottom[:, lower] + t * forcing.bottom[:, upper],
+        w0 * forcing.resistance[:, lower] + t * forcing.resistance[:, upper],
+        w0 * forcing.factor[:, lower] + t * forcing.factor[:, upper],
+    )
