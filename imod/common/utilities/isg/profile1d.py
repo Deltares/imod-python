@@ -780,6 +780,7 @@ def wall_contributions(
     """
     n_period = forcing.stage.shape[0]
     n_cell = grid.nrow * grid.ncol
+    cells, compact = wall_sums_compact(net, forcing, grid, bbox)
     sums = PartialSums(
         cond=np.zeros((n_period, n_cell)),
         stage_w=np.zeros((n_period, n_cell)),
@@ -787,12 +788,44 @@ def wall_contributions(
         bottom=np.full(n_cell, np.inf),
         fallback_bottom=np.full(n_cell, np.inf),
     )
+    sums.cond[:, cells] = compact.cond
+    sums.stage_w[:, cells] = compact.stage_w
+    sums.factor_w[:, cells] = compact.factor_w
+    sums.fallback_bottom[cells] = compact.fallback_bottom
+    return sums
+
+
+def wall_sums_compact(
+    net: PackedNetwork,
+    forcing: Forcing,
+    grid: GridSpec,
+    bbox: tuple[float, float, float, float] | None = None,
+) -> tuple[NDArray[np.int64], PartialSums]:
+    """
+    As :func:`wall_contributions`, but only for the cells with a wall piece.
+
+    Returns
+    -------
+    cells: np.ndarray
+        Sorted unique flat cell indices, shape ``(n,)``.
+    sums: PartialSums
+        Sums for these ``n`` cells, in the order of ``cells``.
+    """
+    n_period = forcing.stage.shape[0]
+    no_cells = np.zeros(0, dtype=np.int64)
+    empty = PartialSums(
+        cond=np.zeros((n_period, 0)),
+        stage_w=np.zeros((n_period, 0)),
+        factor_w=np.zeros((n_period, 0)),
+        bottom=np.zeros(0),
+        fallback_bottom=np.zeros(0),
+    )
     profiles = _build_profiles(net)
     walls = _build_walls(net, profiles)
     edges = _build_edges(net)
     edges = _Edges._make(field[walls.has_wall[edges.seg]] for field in edges)
     if edges.seg.size == 0:
-        return sums
+        return no_cells, empty
 
     edge, t0, t1 = _split_centerline(edges, grid)
     tm = 0.5 * (t0 + t1)
@@ -825,8 +858,16 @@ def wall_contributions(
         walls.ptr,
     )
     if piece.size == 0:
-        return sums
-    cell = (row * grid.ncol + col)[piece]
+        return no_cells, empty
+    cells, cell = np.unique((row * grid.ncol + col)[piece], return_inverse=True)
+    n_cell = cells.size
+    sums = PartialSums(
+        cond=np.zeros((n_period, n_cell)),
+        stage_w=np.zeros((n_period, n_cell)),
+        factor_w=np.zeros((n_period, n_cell)),
+        bottom=np.full(n_cell, np.inf),
+        fallback_bottom=np.full(n_cell, np.inf),
+    )
     length = hi - lo
     low = walls.low[wall]
     height = walls.high[wall] - low
@@ -853,4 +894,4 @@ def wall_contributions(
         sums.factor_w[p] = np.bincount(cell, cond * factor, n_cell)
         foot = np.where(wet_height > 0.0, np.minimum(foot, btml + low), foot)
     np.minimum.at(sums.fallback_bottom, cell, foot)
-    return sums
+    return cells.astype(np.int64), sums

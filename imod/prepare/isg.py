@@ -1,0 +1,273 @@
+"""Rasterize ISG river networks onto a structured grid."""
+
+import math
+from collections.abc import Sequence
+from datetime import datetime
+from os import PathLike
+from typing import TYPE_CHECKING, Any, Literal
+
+import numpy as np
+import xarray as xr
+from numpy.typing import NDArray
+
+from imod.common.utilities.isg.aggregate import (
+    Contributions,
+    PartialSums,
+    RowForcing,
+    aggregate_contributions,
+    aggregate_periods,
+    empty_sums,
+    finalize,
+)
+from imod.common.utilities.isg.forcing import Forcing, build_forcing
+from imod.common.utilities.isg.network import PackedNetwork, load_isg, pack_network
+from imod.common.utilities.isg.profile1d import (
+    Samples,
+    _samples_per_cell,
+    sample_1d_footprint,
+    wall_sums_compact,
+)
+from imod.common.utilities.isg.profile2d import (
+    centerline_forcing_2d,
+    pixel_contributions,
+    pixel_pieces,
+)
+from imod.common.utilities.isg.validation import (
+    GridSpec,
+    validate_resolution,
+    validate_target_grid,
+    validate_times,
+)
+
+if TYPE_CHECKING:
+    from imod.formats.isg import ISG
+
+#: Maximum number of target cells in a spatial chunk.
+_MAX_CHUNK_CELLS = 2**18
+#: Maximum number of 1-D footprint sample positions in a spatial chunk.
+_MAX_CHUNK_SAMPLES = 2**24
+#: Maximum number of periods aggregated at once.
+_PERIOD_CHUNK = 12
+
+BBox = tuple[float, float, float, float]
+
+
+def _spatial_chunks(
+    grid: GridSpec, samples_per_cell: int, kind: Literal["1d", "2d"]
+) -> list[BBox]:
+    """
+    Cell-aligned bounding boxes that partition the grid.
+
+    The boxes are half-open (``xmin <= x < xmax``, ``ymin <= y < ymax``) and
+    adjacent boxes share the exact same boundary value. Boxes at the edge of
+    the grid extend one cell beyond it; the sources clip to the grid
+    themselves.
+    """
+    max_cells = _MAX_CHUNK_CELLS
+    if kind == "1d":
+        max_cells = min(max_cells, _MAX_CHUNK_SAMPLES // samples_per_cell**2)
+    side = max(1, math.isqrt(max(max_cells, 1)))
+    c = grid.cellsize
+
+    def bounds(n: int) -> list[int]:
+        return list(range(0, n, side)) + [n]
+
+    icuts = bounds(grid.ncol)
+    jcuts = bounds(grid.nrow)
+    xs = [grid.xmin + i * c for i in icuts]
+    # Geographic rows j count southwards from ymax.
+    ys = [grid.ymax - j * c for j in jcuts]
+    xs[0] -= c
+    xs[-1] += c
+    ys[0] += c
+    ys[-1] -= c
+    return [
+        (xs[a], ys[b + 1], xs[a + 1], ys[b])
+        for b in range(len(ys) - 1)
+        for a in range(len(xs) - 1)
+    ]
+
+
+def _slice_forcing(forcing: Forcing, periods: slice) -> Forcing:
+    return forcing._replace(
+        stage=forcing.stage[periods],
+        bottom=forcing.bottom[periods],
+        resistance=forcing.resistance[periods],
+        factor=forcing.factor[periods],
+    )
+
+
+def _slice_rows(rows: RowForcing, periods: slice) -> RowForcing:
+    return RowForcing(*(field[periods] for field in rows))
+
+
+def _scatter(
+    total: PartialSums, periods: slice, cells: NDArray[np.int64], part: PartialSums
+) -> None:
+    """Add compact partial sums for unique ``cells`` into the grid totals."""
+    if cells.size == 0:
+        return
+    total.cond[periods, cells] += part.cond
+    total.stage_w[periods, cells] += part.stage_w
+    total.factor_w[periods, cells] += part.factor_w
+    total.bottom[cells] = np.minimum(total.bottom[cells], part.bottom)
+    total.fallback_bottom[cells] = np.minimum(
+        total.fallback_bottom[cells],
+        np.broadcast_to(part.fallback_bottom, cells.shape),
+    )
+
+
+def _compact(cell: NDArray[np.int64]) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
+    """Sorted unique global cells and the compact index of every entry."""
+    cells, local = np.unique(cell, return_inverse=True)
+    return cells.astype(np.int64), local.reshape(-1).astype(np.int64)
+
+
+def _rasterize_1d(
+    net: PackedNetwork,
+    forcing: Forcing,
+    grid: GridSpec,
+    resolution: float,
+    total: PartialSums,
+) -> None:
+    n = _samples_per_cell(grid.cellsize, resolution)
+    n_period = forcing.stage.shape[0]
+    for bbox in _spatial_chunks(grid, n, "1d"):
+        samples = sample_1d_footprint(net, grid, resolution, bbox)
+        cells, local = _compact(samples.cell)
+        samples = Samples._make((local, *samples[1:]))
+        for p0 in range(0, n_period, _PERIOD_CHUNK):
+            periods = slice(p0, min(p0 + _PERIOD_CHUNK, n_period))
+            chunk_forcing = _slice_forcing(forcing, periods)
+            part = aggregate_periods(samples, chunk_forcing, cells.size)
+            _scatter(total, periods, cells, part)
+            wall_cells, wall_part = wall_sums_compact(net, chunk_forcing, grid, bbox)
+            _scatter(total, periods, wall_cells, wall_part)
+
+
+def _rasterize_2d(
+    net: PackedNetwork,
+    forcing: Forcing,
+    grid: GridSpec,
+    total: PartialSums,
+) -> None:
+    n_period = forcing.stage.shape[0]
+    # Section forcing needs the centerlines on the whole grid.
+    rows = centerline_forcing_2d(net, forcing, grid)
+    for bbox in _spatial_chunks(grid, 1, "2d"):
+        contributions = pixel_contributions(pixel_pieces(net, grid, bbox))
+        cells, local = _compact(contributions.cell)
+        contributions = Contributions._make((local, *contributions[1:]))
+        for p0 in range(0, n_period, _PERIOD_CHUNK):
+            periods = slice(p0, min(p0 + _PERIOD_CHUNK, n_period))
+            part = aggregate_contributions(
+                contributions, _slice_rows(rows, periods), cells.size
+            )
+            _scatter(total, periods, cells, part)
+
+
+def rasterize_isg(
+    isg: "ISG[Any] | str | PathLike[str]",
+    target_grid: xr.DataArray,
+    times: Sequence[datetime],
+    *,
+    resolution: float = 0.5,
+) -> xr.Dataset:
+    """
+    Rasterize the wetted river cross-sections of an ISG onto a structured
+    grid, per time period.
+
+    The time-varying calculation point data (water level, bottom level,
+    resistance and infiltration factor) and structure water levels are
+    averaged over every half-open period ``[times[i], times[i + 1])``,
+    weighted by duration, and interpolated along the segments. In every
+    period, the wetted part of each cross-section contributes to the cells it
+    covers:
+
+    * 1-D cross-sections are sampled on a regular raster of points with a
+      spacing of at most ``resolution``; each wet sample adds its (sloped)
+      area divided by the resistance. Vertical walls in the profile add their
+      wetted height times their length along the centerline, divided by the
+      resistance.
+    * 2-D cross-sections are intersected exactly with the grid cells; each
+      wet pixel adds its overlap area divided by the resistance (and divided
+      by ``|Zp|`` for sections with a reference height).
+
+    A sample or pixel is wet if its bottom is strictly below the water level.
+
+    Parameters
+    ----------
+    isg: imod.formats.isg.ISG, str or PathLike
+        A RIV ISG network, or the path of an ISG file, which is read with
+        :func:`imod.formats.isg.read`. The network must not mix 1-D and 2-D
+        cross-sections.
+    target_grid: xr.DataArray
+        Two-dimensional template with ``x`` and ``y`` cell-centre
+        coordinates, in the same coordinate reference system as the ISG; its
+        values are not used. Coordinates must be finite, monotonic and
+        regularly spaced, ascending or descending, with square cells. All
+        coordinates (e.g. ``dx`` and ``dy``) and the dimension order are
+        preserved in the output.
+    times: sequence of datetime
+        At least two strictly increasing, timezone-naive period edges. The
+        output has ``len(times) - 1`` periods; the last edge only closes the
+        last period.
+    resolution: float, optional
+        Maximum horizontal sample spacing for 1-D cross-sections, in model
+        length units. The actual spacing divides the cell size exactly. A
+        finer resolution is more accurate but the cost grows with the
+        inverse square of the resolution. The default of 0.5 assumes model
+        units of metres. It does not affect vertical walls or 2-D
+        cross-sections, which are computed exactly.
+
+    Returns
+    -------
+    xr.Dataset
+        With the variables:
+
+        * ``conductance`` (time, y, x): total conductance, in L2/T.
+        * ``stage`` (time, y, x): conductance-weighted water level, in L.
+        * ``infiltration_factor`` (time, y, x): conductance-weighted
+          infiltration factor, dimensionless.
+        * ``bottom_elevation`` (y, x): lowest wet bottom over all periods,
+          in L.
+
+        The ``time`` coordinate holds the period starts ``times[:-1]``. At
+        dry cell-periods, the three time-varying variables are NaN
+        (including the conductance); cells that are never wet have a NaN
+        bottom.
+
+    Raises
+    ------
+    ValueError
+        If the grid, times or resolution are invalid, if the ISG is not a
+        valid RIV network (e.g. a segment without cross-sections or
+        calculation points, invalid forcing values, or mixed 1-D and 2-D
+        cross-sections), or if a 2-D cross-section on the grid has no
+        segment centerline on the grid to take its forcing from.
+
+    Examples
+    --------
+    Rasterize a river network on the grid of ``like``, a template
+    DataArray with ``x`` and ``y`` coordinates, for January and February:
+
+    >>> from datetime import datetime
+    >>> times = [datetime(2020, 1, 1), datetime(2020, 2, 1), datetime(2020, 3, 1)]
+    >>> river = imod.prepare.rasterize_isg("rivers.isg", like, times)
+    """
+    grid = validate_target_grid(target_grid)
+    edges = validate_times(times)
+    resolution = validate_resolution(resolution)
+    net = pack_network(load_isg(isg))
+
+    forcing = build_forcing(net, edges)
+    n_period = edges.size - 1
+    total = empty_sums(n_period, grid.nrow * grid.ncol)
+    if net.sections.profile_kind == "2d":
+        _rasterize_2d(net, forcing, grid, total)
+    else:
+        _rasterize_1d(net, forcing, grid, resolution, total)
+
+    ds = finalize(total, grid, target_grid, edges[:-1])
+    spatial_dims = tuple(str(dim) for dim in target_grid.dims)
+    return ds.transpose("time", *spatial_dims)
