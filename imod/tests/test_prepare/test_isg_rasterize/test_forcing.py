@@ -115,6 +115,37 @@ def test_structure_stage_discontinuity(
     np.testing.assert_allclose(after_stage[:, 0], [6.5, 7.0])
 
 
+def test_side_only_matters_at_structure_chainage() -> None:
+    # Two weirs at chainage 30 and 70; stage 10 at both calc points.
+    model = make_single_segment_isg(
+        wlvl=(10.0, 10.0, 10.0, 10.0),
+        nstw=2,
+        istw=1,
+        ist1_n=(1, 1),
+        ist1_iref=(1, 2),
+        ist1_dist=(30.0, 70.0),
+        ist1_cname=("Weir 1", "Weir 2"),
+        ist2_idate=(20200101, 20200101),
+        ist2_wlvl_up=(9.0, 7.0),
+        ist2_wlvl_dwn=(8.0, 6.0),
+    )
+    forcing = build_forcing(pack_network(model), _dt("2020-01-01", "2020-02-01"))
+
+    chainage = np.array([-5.0, 15.0, 30.0, 50.0, 70.0, 85.0, 105.0])
+    expected = {
+        0: [10.0, 9.5, 9.0, 7.5, 7.0, 8.0, 10.0],
+        1: [10.0, 9.5, 8.0, 7.5, 6.0, 8.0, 10.0],
+    }
+    for side, values in expected.items():
+        stage, _, _, _ = interpolate_forcing(
+            forcing,
+            np.zeros(chainage.size, dtype=np.int64),
+            chainage,
+            np.full(chainage.size, side, dtype=np.int64),
+        )
+        np.testing.assert_allclose(stage[0], values)
+
+
 def test_build_forcing_raises_without_calc_points() -> None:
     # A structure on a segment with no calculation points cannot interpolate
     # bottom, resistance and infiltration factor.

@@ -309,18 +309,38 @@ def build_forcing(net: PackedNetwork, edges: NDArray[np.datetime64]) -> Forcing:
     )
 
 
-def _dedup_first(chainage: NDArray[np.float64]) -> NDArray[np.bool_]:
-    """Mask selecting the first station of each run of equal chainage."""
-    mask = np.ones(chainage.shape[0], dtype=np.bool_)
-    mask[1:] = chainage[1:] != chainage[:-1]
-    return mask
+def _station_weights(
+    x: NDArray[np.float64], side: NDArray[np.int64], xp: NDArray[np.float64]
+) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
+    """
+    Bracketing station index and linear weight for each query point.
 
+    ``xp`` is non-decreasing; equal consecutive values are the upstream and
+    downstream stations of a structure. A query strictly between two
+    stations uses the downstream station of the interval start and the
+    upstream station of the interval end; ``side`` only matters exactly at
+    a structure's chainage. Beyond the first/last station the nearest
+    station's value is held.
 
-def _dedup_last(chainage: NDArray[np.float64]) -> NDArray[np.bool_]:
-    """Mask selecting the last station of each run of equal chainage."""
-    mask = np.ones(chainage.shape[0], dtype=np.bool_)
-    mask[:-1] = chainage[1:] != chainage[:-1]
-    return mask
+    Returns ``(idx, t)``: value = ``(1 - t) * fp[idx] + t * fp[idx + 1]``.
+    """
+    if xp.size == 1:
+        return np.zeros(x.size, dtype=np.int64), np.zeros(x.size, dtype=np.float64)
+    upstream = side == SIDE_UPSTREAM
+    idx = np.where(
+        upstream,
+        np.searchsorted(xp, x, side="left"),
+        np.searchsorted(xp, x, side="right"),
+    ).astype(np.int64)
+    idx = np.clip(idx - 1, 0, xp.size - 2)
+    x0 = xp[idx]
+    span = xp[idx + 1] - x0
+    positive = span > 0
+    t = np.clip((x - x0) / np.where(positive, span, 1.0), 0.0, 1.0)
+    # Zero span: a structure's station pair; pick the side of the query.
+    at_or_after = (x > x0) | ((x == x0) & ~upstream)
+    t = np.where(positive, t, at_or_after.astype(np.float64))
+    return idx, t
 
 
 def interpolate_forcing(
@@ -388,29 +408,14 @@ def interpolate_forcing(
         seg_resistance = forcing.resistance[:, start:stop]
         seg_factor = forcing.factor[:, start:stop]
 
-        query_chainage = chainage[mask]
-        query_side = side[mask]
-
-        first_mask = _dedup_first(seg_chainage)
-        last_mask = _dedup_last(seg_chainage)
-
-        stage_first = _interp_rows(
-            query_chainage, seg_chainage[first_mask], seg_stage[:, first_mask]
-        )
-        stage_last = _interp_rows(
-            query_chainage, seg_chainage[last_mask], seg_stage[:, last_mask]
-        )
-        use_upstream = (query_side == SIDE_UPSTREAM)[np.newaxis, :]
-        stage[:, mask] = np.where(use_upstream, stage_first, stage_last)
-
-        bottom[:, mask] = _interp_rows(
-            query_chainage, seg_chainage[first_mask], seg_bottom[:, first_mask]
-        )
-        resistance[:, mask] = _interp_rows(
-            query_chainage, seg_chainage[first_mask], seg_resistance[:, first_mask]
-        )
-        factor[:, mask] = _interp_rows(
-            query_chainage, seg_chainage[first_mask], seg_factor[:, first_mask]
-        )
+        idx, t = _station_weights(chainage[mask], side[mask], seg_chainage)
+        upper = np.minimum(idx + 1, seg_chainage.size - 1)
+        for out, values in (
+            (stage, seg_stage),
+            (bottom, seg_bottom),
+            (resistance, seg_resistance),
+            (factor, seg_factor),
+        ):
+            out[:, mask] = (1.0 - t) * values[:, idx] + t * values[:, upper]
 
     return stage, bottom, resistance, factor
