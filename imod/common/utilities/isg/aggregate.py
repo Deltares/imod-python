@@ -27,9 +27,12 @@ Plugging in sources:
   (:func:`~imod.common.utilities.isg.forcing.station_weights`), in a Numba
   kernel; ``base`` = interpolated BTML, ``level`` = profile height above the
   section minimum, ``coef`` = sloped sample area.
-* 2-D pixels (Task 6): build :class:`Contributions` with one forcing row per
-  section (``base = 0``, ``stage``/``resistance``/``factor`` the section's
-  conductance-weighted centerline forcing), ``level`` = pixel bottom,
+* 2-D pixels (:mod:`~imod.common.utilities.isg.profile2d`):
+  :func:`~imod.common.utilities.isg.profile2d.pixel_contributions` builds
+  :class:`Contributions` with one forcing row per section (``base = 0``,
+  ``stage``/``resistance``/``factor`` the section's conductance-weighted
+  centerline forcing from
+  :func:`~imod.common.utilities.isg.profile2d.centerline_forcing_2d`), ``level`` = pixel bottom,
   ``coef = area / |Zp|`` (``area`` for ``Zp == 0``), and ``gate = HREF`` for
   negative-Zp flood pieces (``-inf`` otherwise). The ``(cell, row, gate)``
   grouping then equals ``(cell, section, flood)``. Call
