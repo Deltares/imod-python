@@ -24,6 +24,10 @@ Sampling rules (following the spike in ``spike_isg_wetted.py``):
   distance and held constant beyond the outer profile points; the profile
   covers ``min(distance, 0) <= n <= max(distance, 0)``.
 * Every covering segment contributes independently, including overlaps.
+
+Vertical profile walls have no horizontal area, so sampling cannot represent
+them. :func:`wall_contributions` adds their conductance analytically, like
+iMOD5's ``ISG2GRIDGETPARAM``, to the cells the centerline runs through.
 """
 
 import math
@@ -33,6 +37,12 @@ import numba
 import numpy as np
 from numpy.typing import NDArray
 
+from imod.common.utilities.isg.aggregate import PartialSums
+from imod.common.utilities.isg.forcing import (
+    SIDE_DOWNSTREAM,
+    Forcing,
+    station_weights,
+)
 from imod.common.utilities.isg.network import PackedNetwork
 from imod.common.utilities.isg.validation import GridSpec
 
@@ -561,3 +571,286 @@ def sample_1d_footprint(
             )
         )
     return Samples(*(np.concatenate(field) for field in zip(*parts)))
+
+
+class _Walls(NamedTuple):
+    """Vertical profile walls in CSR per sorted section, and section spans."""
+
+    ptr: NDArray[np.int64]  # (nsection + 1,)
+    low: NDArray[np.float64]  # (nwall,) foot above the section minimum
+    high: NDArray[np.float64]  # (nwall,) top above the section minimum
+    span_start: NDArray[np.float64]  # (nsection,) forward-fill span
+    span_end: NDArray[np.float64]  # (nsection,)
+    has_wall: NDArray[np.bool_]  # (nseg,)
+
+
+def _build_walls(net: PackedNetwork, profiles: _Profiles) -> _Walls:
+    """
+    Find walls: consecutive (sorted) profile points of one section with equal
+    distance and different levels. A section holds from its chainage (the
+    segment start for the first section) to the next section's chainage (the
+    segment end for the last), as the footprint's forward fill.
+    """
+    nsection = profiles.cs_s.size
+    nseg = profiles.cs_ptr.size - 1
+    owner = np.repeat(np.arange(nsection, dtype=np.int64), np.diff(profiles.pt_ptr))
+    a = np.arange(profiles.distance.size - 1)
+    b = a + 1
+    is_wall = (
+        (owner[a] == owner[b])
+        & (profiles.distance[a] == profiles.distance[b])
+        & (profiles.rel[a] != profiles.rel[b])
+    )
+    a = a[is_wall]
+    b = b[is_wall]
+    section = owner[a]
+    ptr = np.searchsorted(section, np.arange(nsection + 1)).astype(np.int64)
+
+    cs_seg = np.repeat(np.arange(nseg, dtype=np.int64), np.diff(profiles.cs_ptr))
+    length = net.geometry.seg_length[cs_seg].astype(np.float64)
+    first = np.zeros(nsection, dtype=np.bool_)
+    last = np.zeros(nsection, dtype=np.bool_)
+    first[profiles.cs_ptr[:-1][np.diff(profiles.cs_ptr) > 0]] = True
+    last[profiles.cs_ptr[1:][np.diff(profiles.cs_ptr) > 0] - 1] = True
+    s = np.clip(profiles.cs_s, 0.0, length)
+    following = np.append(s[1:], 0.0)
+    has_wall = np.zeros(nseg, dtype=np.bool_)
+    has_wall[cs_seg[section]] = True
+    return _Walls(
+        ptr=ptr,
+        low=np.minimum(profiles.rel[a], profiles.rel[b]),
+        high=np.maximum(profiles.rel[a], profiles.rel[b]),
+        span_start=np.where(first, 0.0, s),
+        span_end=np.where(last, length, following),
+        has_wall=has_wall,
+    )
+
+
+def _split_centerline(
+    edges: _Edges, grid: GridSpec
+) -> tuple[NDArray[np.int64], NDArray[np.float64], NDArray[np.float64]]:
+    """
+    Cut edges at the grid lines: ``(edge, t0, t1)`` per piece, with ``t`` the
+    position along the edge in ``[0, 1]``. Pieces of an edge are ordered and
+    cover it entirely.
+    """
+    c = grid.cellsize
+    x1 = edges.x0 + edges.dx
+    y1 = edges.y0 + edges.dy
+    nedge = edges.seg.size
+    edge_ids = [np.arange(nedge, dtype=np.int64)] * 2
+    ts = [np.zeros(nedge), np.ones(nedge)]
+    for origin, sign, nline, lo, hi, p0, dp in (
+        (
+            grid.xmin,
+            1.0,
+            grid.ncol,
+            np.minimum(edges.x0, x1),
+            np.maximum(edges.x0, x1),
+            edges.x0,
+            edges.dx,
+        ),
+        (
+            grid.ymax,
+            -1.0,
+            grid.nrow,
+            np.minimum(edges.y0, y1),
+            np.maximum(edges.y0, y1),
+            edges.y0,
+            edges.dy,
+        ),
+    ):
+        # Grid line k lies at origin + sign * k * c, for k in [0, nline].
+        if sign > 0:
+            klo = np.ceil((lo - origin) / c)
+            khi = np.floor((hi - origin) / c)
+        else:
+            klo = np.ceil((origin - hi) / c)
+            khi = np.floor((origin - lo) / c)
+        klo = np.maximum(klo, 0.0).astype(np.int64)
+        khi = np.minimum(khi, nline).astype(np.int64)
+        count = np.where(dp != 0.0, np.maximum(khi - klo + 1, 0), 0)
+        edge = np.repeat(np.arange(nedge, dtype=np.int64), count)
+        local = np.arange(edge.size, dtype=np.int64) - np.repeat(
+            np.cumsum(count) - count, count
+        )
+        k = klo[edge] + local
+        position = origin + sign * k * c
+        edge_ids.append(edge)
+        ts.append(np.clip((position - p0[edge]) / dp[edge], 0.0, 1.0))
+    edge = np.concatenate(edge_ids)
+    t = np.concatenate(ts)
+    order = np.lexsort((t, edge))
+    edge = edge[order]
+    t = t[order]
+    keep = (edge[1:] == edge[:-1]) & (t[1:] > t[:-1])
+    return edge[:-1][keep], t[:-1][keep], t[1:][keep]
+
+
+@numba.njit(cache=True)
+def _wall_overlaps(
+    piece_seg: NDArray[np.int64],
+    piece_a: NDArray[np.float64],
+    piece_b: NDArray[np.float64],
+    cs_ptr: NDArray[np.int64],
+    span_start: NDArray[np.float64],
+    span_end: NDArray[np.float64],
+    wall_ptr: NDArray[np.int64],
+) -> tuple[
+    NDArray[np.int64], NDArray[np.int64], NDArray[np.float64], NDArray[np.float64]
+]:
+    """
+    Overlaps of centerline pieces ``[a, b)`` with the spans of their
+    segment's walls: ``(piece, wall, lo, hi)`` per overlap.
+    """
+    count = 0
+    for i in range(piece_seg.size):
+        k = piece_seg[i]
+        for j in range(cs_ptr[k], cs_ptr[k + 1]):
+            if span_start[j] < piece_b[i] and span_end[j] > piece_a[i]:
+                count += wall_ptr[j + 1] - wall_ptr[j]
+    piece = np.empty(count, dtype=np.int64)
+    wall = np.empty(count, dtype=np.int64)
+    lo = np.empty(count, dtype=np.float64)
+    hi = np.empty(count, dtype=np.float64)
+    m = 0
+    for i in range(piece_seg.size):
+        k = piece_seg[i]
+        for j in range(cs_ptr[k], cs_ptr[k + 1]):
+            if span_start[j] < piece_b[i] and span_end[j] > piece_a[i]:
+                start = max(span_start[j], piece_a[i])
+                end = min(span_end[j], piece_b[i])
+                for w in range(wall_ptr[j], wall_ptr[j + 1]):
+                    piece[m] = i
+                    wall[m] = w
+                    lo[m] = start
+                    hi[m] = end
+                    m += 1
+    return piece, wall, lo, hi
+
+
+def wall_contributions(
+    net: PackedNetwork,
+    forcing: Forcing,
+    grid: GridSpec,
+    bbox: tuple[float, float, float, float] | None = None,
+) -> PartialSums:
+    """
+    Conductance of the vertical walls of 1-D profiles, on centerline cells.
+
+    A wall is a pair of consecutive profile points (sorted by distance, as
+    for the footprint) with exactly equal distance and different levels;
+    ``low``/``high`` are its foot and top above the section minimum. Walls
+    are forward-filled along the segment like sections. The centerline is
+    cut at grid cell edges and clipped to the grid. For every overlap of a
+    wall's span with a centerline piece of length ``L``, the forcing is
+    taken at the overlap's midpoint chainage (downstream side at a
+    structure) and the overlap adds::
+
+        h = clip(stage - BTML - low, 0, high - low)
+        conductance = L * h / resistance
+
+    to the cell holding the piece, with the conductance-weighted stage and
+    infiltration factor. ``h`` is zero at ``stage == BTML + low`` (strict
+    wetness, as the footprint).
+
+    Walls have no horizontal area and do not set ``bottom`` (all ``+inf``).
+    ``fallback_bottom`` is the lowest ``BTML + low`` of a wall overlap wet in
+    any period; :func:`~imod.common.utilities.isg.aggregate.finalize` uses it
+    only for cells without a wet footprint.
+
+    Parameters
+    ----------
+    net: PackedNetwork
+        Packed network with 1-D cross-sections.
+    forcing: Forcing
+        Time-averaged forcing stations.
+    grid: GridSpec
+        Validated target grid.
+    bbox: tuple of float, optional
+        ``(xmin, ymin, xmax, ymax)``. Only pieces with midpoint ``(x, y)``
+        with ``xmin <= x < xmax`` and ``ymin <= y < ymax`` contribute, so
+        adjacent boxes partition the pieces. Default: the whole grid.
+
+    Returns
+    -------
+    PartialSums
+        For all ``grid.nrow * grid.ncol`` cells and the periods of
+        ``forcing``.
+    """
+    n_period = forcing.stage.shape[0]
+    n_cell = grid.nrow * grid.ncol
+    sums = PartialSums(
+        cond=np.zeros((n_period, n_cell)),
+        stage_w=np.zeros((n_period, n_cell)),
+        factor_w=np.zeros((n_period, n_cell)),
+        bottom=np.full(n_cell, np.inf),
+        fallback_bottom=np.full(n_cell, np.inf),
+    )
+    profiles = _build_profiles(net)
+    walls = _build_walls(net, profiles)
+    edges = _build_edges(net)
+    edges = _Edges._make(field[walls.has_wall[edges.seg]] for field in edges)
+    if edges.seg.size == 0:
+        return sums
+
+    edge, t0, t1 = _split_centerline(edges, grid)
+    tm = 0.5 * (t0 + t1)
+    xm = edges.x0[edge] + tm * edges.dx[edge]
+    ym = edges.y0[edge] + tm * edges.dy[edge]
+    col = np.floor((xm - grid.xmin) / grid.cellsize).astype(np.int64)
+    row = np.floor((grid.ymax - ym) / grid.cellsize).astype(np.int64)
+    inside = (col >= 0) & (col < grid.ncol) & (row >= 0) & (row < grid.nrow)
+    if bbox is not None:
+        bxmin, bymin, bxmax, bymax = bbox
+        inside &= (xm >= bxmin) & (xm < bxmax) & (ym >= bymin) & (ym < bymax)
+    edge = edge[inside]
+    col = col[inside]
+    row = row[inside]
+    if grid.x_descending:
+        col = grid.ncol - 1 - col
+    if not grid.y_descending:
+        row = grid.nrow - 1 - row
+    piece_seg = edges.seg[edge]
+    piece_a = edges.s0[edge] + t0[inside] * edges.length[edge]
+    piece_b = edges.s0[edge] + t1[inside] * edges.length[edge]
+
+    piece, wall, lo, hi = _wall_overlaps(
+        piece_seg,
+        piece_a,
+        piece_b,
+        profiles.cs_ptr,
+        walls.span_start,
+        walls.span_end,
+        walls.ptr,
+    )
+    if piece.size == 0:
+        return sums
+    cell = (row * grid.ncol + col)[piece]
+    length = hi - lo
+    low = walls.low[wall]
+    height = walls.high[wall] - low
+    lower, upper, t = station_weights(
+        forcing,
+        piece_seg[piece],
+        0.5 * (lo + hi),
+        np.full(piece.size, SIDE_DOWNSTREAM, dtype=np.int64),
+    )
+    w0 = 1.0 - t
+    foot = np.full(piece.size, np.inf)
+    # One pass per period keeps memory proportional to the number of overlaps.
+    for p in range(n_period):
+        stage = w0 * forcing.stage[p, lower] + t * forcing.stage[p, upper]
+        btml = w0 * forcing.bottom[p, lower] + t * forcing.bottom[p, upper]
+        resistance = (
+            w0 * forcing.resistance[p, lower] + t * forcing.resistance[p, upper]
+        )
+        factor = w0 * forcing.factor[p, lower] + t * forcing.factor[p, upper]
+        wet_height = np.clip(stage - btml - low, 0.0, height)
+        cond = length * wet_height / resistance
+        sums.cond[p] = np.bincount(cell, cond, n_cell)
+        sums.stage_w[p] = np.bincount(cell, cond * stage, n_cell)
+        sums.factor_w[p] = np.bincount(cell, cond * factor, n_cell)
+        foot = np.where(wet_height > 0.0, np.minimum(foot, btml + low), foot)
+    np.minimum.at(sums.fallback_bottom, cell, foot)
+    return sums

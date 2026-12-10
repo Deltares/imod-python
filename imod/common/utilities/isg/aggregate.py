@@ -34,14 +34,18 @@ Plugging in sources:
   negative-Zp flood pieces (``-inf`` otherwise). The ``(cell, row, gate)``
   grouping then equals ``(cell, section, flood)``. Call
   :func:`aggregate_contributions`.
-* Vertical walls (Task 5): build :class:`PartialSums` directly with
-  ``bottom = +inf`` and combine with :func:`merge`.
+* Vertical walls
+  (:func:`~imod.common.utilities.isg.profile1d.wall_contributions`) build
+  :class:`PartialSums` directly with ``bottom = +inf`` and a
+  ``fallback_bottom`` (the lowest wet wall foot), and are combined with
+  :func:`merge`. Walls have no horizontal area, so they never set the
+  bottom of a cell with a wet footprint.
 
 Spatial chunks are combined with :func:`merge` and converted to the output
 dataset with :func:`finalize`.
 """
 
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 import numba
 import numpy as np
@@ -53,9 +57,18 @@ from imod.common.utilities.isg.forcing import (
     Forcing,
     station_weights,
 )
-from imod.common.utilities.isg.profile1d import Samples
 from imod.common.utilities.isg.validation import GridSpec
 from imod.logging import logger
+
+if TYPE_CHECKING:
+    # profile1d imports this module at runtime.
+    from imod.common.utilities.isg.profile1d import Samples
+
+
+def _readonly_inf() -> NDArray[np.float64]:
+    value = np.array(np.inf)
+    value.flags.writeable = False
+    return value
 
 
 class PartialSums(NamedTuple):
@@ -78,12 +91,17 @@ class PartialSums(NamedTuple):
     bottom: np.ndarray
         Shape ``(n_cell,)``. Lowest level wet in any period; ``+inf`` if
         none.
+    fallback_bottom: np.ndarray
+        Shape ``(n_cell,)``, or a scalar array broadcast to it. Bottom used
+        by :func:`finalize` only where ``bottom`` is not finite: the lowest
+        wet wall foot. Defaults to ``+inf`` (none).
     """
 
     cond: NDArray[np.float64]
     stage_w: NDArray[np.float64]
     factor_w: NDArray[np.float64]
     bottom: NDArray[np.float64]
+    fallback_bottom: NDArray[np.float64] = _readonly_inf()
 
 
 class RowForcing(NamedTuple):
@@ -143,6 +161,7 @@ def empty_sums(n_period: int, n_cell: int) -> PartialSums:
         stage_w=np.zeros((n_period, n_cell)),
         factor_w=np.zeros((n_period, n_cell)),
         bottom=np.full(n_cell, np.inf),
+        fallback_bottom=np.full(n_cell, np.inf),
     )
 
 
@@ -274,6 +293,7 @@ def aggregate_contributions(
         stage_w=stage_w,
         factor_w=factor_w,
         bottom=bottom.min(axis=0, initial=np.inf),
+        fallback_bottom=np.full(n_cell, np.inf),
     )
 
 
@@ -323,7 +343,7 @@ def _evaluate_samples(
     return cond, stage_w, factor_w, bottom
 
 
-def aggregate_periods(samples: Samples, forcing: Forcing, n_cell: int) -> PartialSums:
+def aggregate_periods(samples: "Samples", forcing: Forcing, n_cell: int) -> PartialSums:
     """
     Aggregate 1-D footprint samples per cell and period.
 
@@ -377,6 +397,7 @@ def aggregate_periods(samples: Samples, forcing: Forcing, n_cell: int) -> Partia
         stage_w=stage_w,
         factor_w=factor_w,
         bottom=bottom.min(axis=0, initial=np.inf),
+        fallback_bottom=np.full(n_cell, np.inf),
     )
 
 
@@ -384,13 +405,15 @@ def merge(a: PartialSums, b: PartialSums) -> PartialSums:
     """
     Combine partial sums of the same periods and cells.
 
-    Conductance and weighted sums add; the bottom is the elementwise minimum.
+    Conductance and weighted sums add; the bottoms and fallback bottoms are
+    elementwise minima.
     """
     return PartialSums(
         cond=a.cond + b.cond,
         stage_w=a.stage_w + b.stage_w,
         factor_w=a.factor_w + b.factor_w,
         bottom=np.minimum(a.bottom, b.bottom),
+        fallback_bottom=np.minimum(a.fallback_bottom, b.fallback_bottom),
     )
 
 
@@ -405,7 +428,9 @@ def finalize(
 
     Stage and infiltration factor are the conductance-weighted means.
     Dry cell-periods (zero conductance) are NaN in all time-varying fields;
-    cells never wet have a NaN bottom. A weighted stage below the static
+    cells never wet have a NaN bottom. A wet cell without a finite bottom
+    (wet only through vertical walls) takes ``sums.fallback_bottom``; the
+    number of such cells is logged. A weighted stage below the static
     bottom is clipped up to the bottom and the number of clipped wet
     cell-periods is logged.
 
@@ -430,19 +455,28 @@ def finalize(
     Raises
     ------
     ValueError
-        If a wet cell has no finite bottom elevation.
+        If a wet cell has neither a finite bottom nor a finite fallback
+        bottom.
     """
     n_period = sums.cond.shape[0]
     cond = sums.cond
     wet = cond > 0.0
     wet_any = wet.any(axis=0)
-    missing = wet_any & ~np.isfinite(sums.bottom)
+    footprint = np.isfinite(sums.bottom)
+    bottom = np.where(footprint, sums.bottom, sums.fallback_bottom)
+    missing = wet_any & ~np.isfinite(bottom)
     if missing.any():
         raise ValueError(
             f"{int(missing.sum())} wet cell(s) have no finite bottom elevation; "
             f"first flat cell index: {int(np.flatnonzero(missing)[0])}."
         )
-    bottom = np.where(wet_any, sums.bottom, np.nan)
+    nfallback = int((wet_any & ~footprint).sum())
+    if nfallback > 0:
+        logger.info(
+            f"Used the lowest wet wall foot as bottom elevation at {nfallback} "
+            "wet cell(s) without a wet footprint."
+        )
+    bottom = np.where(wet_any, bottom, np.nan)
     with np.errstate(divide="ignore", invalid="ignore"):
         stage = np.where(wet, sums.stage_w / cond, np.nan)
         factor = np.where(wet, sums.factor_w / cond, np.nan)
