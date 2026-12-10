@@ -1,0 +1,418 @@
+"""
+Time-averaging and chainage interpolation for ISG river forcing.
+
+:func:`time_average_stepwise` collapses a calculation point's or structure's
+stepwise (piecewise-constant) ``ISD2``/``IST2`` series into a duration-weighted
+mean per requested period. :func:`build_forcing` applies this to every
+calculation point and structure in a :class:`~imod.common.utilities.isg.network.PackedNetwork`
+and assembles the per-segment chainage stations used for linear interpolation.
+:func:`interpolate_forcing` evaluates stage, bottom, resistance and
+infiltration factor at arbitrary ``(segment, chainage)`` sample points,
+vectorized over the sample points.
+"""
+
+from typing import NamedTuple
+
+import numpy as np
+from numpy.typing import NDArray
+
+from imod.common.utilities.isg.network import PackedNetwork
+
+#: ``side`` value selecting the upstream (before) station at a structure's
+#: duplicated chainage.
+SIDE_UPSTREAM = 0
+#: ``side`` value selecting the downstream (after) station at a structure's
+#: duplicated chainage.
+SIDE_DOWNSTREAM = 1
+
+
+def time_average_stepwise(
+    series_times: NDArray[np.datetime64],
+    values: NDArray[np.float64],
+    edges: NDArray[np.datetime64],
+) -> NDArray[np.float64]:
+    """
+    Duration-weighted mean of a stepwise series over half-open periods.
+
+    ``series_times[i]`` is the time of record ``i``; ``values[i]`` is held
+    constant from ``series_times[i]`` until ``series_times[i + 1]`` (or
+    indefinitely, for the last record). The first record is extended
+    backwards before ``series_times[0]``. ``edges`` are the period
+    boundaries; period ``i`` is the half-open interval
+    ``[edges[i], edges[i + 1])``.
+
+    Parameters
+    ----------
+    series_times: np.ndarray
+        Shape ``(nrecord,)``, dtype datetime64. Strictly increasing record
+        times.
+    values: np.ndarray
+        Shape ``(nrecord,)``. Value held from each record time onward.
+    edges: np.ndarray
+        Shape ``(nperiod + 1,)``, dtype datetime64. Strictly increasing
+        period boundaries.
+
+    Returns
+    -------
+    np.ndarray
+        Shape ``(nperiod,)``. Duration-weighted mean value per period.
+    """
+    series_times = np.asarray(series_times, dtype="datetime64[ns]")
+    edges = np.asarray(edges, dtype="datetime64[ns]")
+    values = np.asarray(values, dtype=np.float64)
+
+    # Work in float seconds relative to the first edge: datetime64[ns] as
+    # raw int64 nanoseconds since the epoch loses precision in float64.
+    reference = edges[0]
+    t = (series_times - reference) / np.timedelta64(1, "s")
+    e = (edges - reference) / np.timedelta64(1, "s")
+
+    dt = np.diff(t)
+    # Cumulative integral of the stepwise function at each record time.
+    cumulative = np.concatenate(([0.0], np.cumsum(values[:-1] * dt)))
+    integral = np.interp(e, t, cumulative)
+
+    before = e < t[0]
+    after = e > t[-1]
+    integral[before] = values[0] * (e[before] - t[0])
+    integral[after] = cumulative[-1] + values[-1] * (e[after] - t[-1])
+
+    durations = np.diff(e)
+    return np.diff(integral) / durations
+
+
+class Forcing(NamedTuple):
+    """
+    Time-averaged forcing stations, interpolable along each segment's
+    chainage.
+
+    A structure contributes two stations at the same chainage: an upstream
+    (``side=0``) and a downstream (``side=1``) station, preserving the stage
+    discontinuity there. Bottom, resistance and factor at a structure are
+    interpolated from calculation points and are identical on both stations.
+
+    Parameters
+    ----------
+    chainage: np.ndarray
+        Shape ``(nstation,)``. Distance along the owning segment, segments
+        concatenated in order and stations sorted by chainage within a
+        segment.
+    stage: np.ndarray
+        Shape ``(nperiod, nstation)``. Time-averaged water level.
+    bottom: np.ndarray
+        Shape ``(nperiod, nstation)``. Time-averaged bottom level.
+    resistance: np.ndarray
+        Shape ``(nperiod, nstation)``. Time-averaged riverbed resistance.
+    factor: np.ndarray
+        Shape ``(nperiod, nstation)``. Time-averaged infiltration factor.
+    seg_offsets: np.ndarray
+        Shape ``(nseg + 1,)``, dtype int64. Segment ``k`` owns stations
+        ``chainage[seg_offsets[k]:seg_offsets[k + 1]]`` (and the matching
+        columns of ``stage``, ``bottom``, ``resistance`` and ``factor``).
+    """
+
+    chainage: NDArray[np.float64]
+    stage: NDArray[np.float64]
+    bottom: NDArray[np.float64]
+    resistance: NDArray[np.float64]
+    factor: NDArray[np.float64]
+    seg_offsets: NDArray[np.int64]
+
+
+def _average_all(
+    time: NDArray[np.datetime64],
+    offsets: NDArray[np.int64],
+    values: NDArray[np.float64],
+    edges: NDArray[np.datetime64],
+) -> NDArray[np.float64]:
+    """Time-average one property for every point delimited by ``offsets``."""
+    n = offsets.size - 1
+    nperiod = edges.size - 1
+    out = np.empty((nperiod, n), dtype=np.float64)
+    for i in range(n):
+        start, stop = offsets[i], offsets[i + 1]
+        out[:, i] = time_average_stepwise(time[start:stop], values[start:stop], edges)
+    return out
+
+
+def build_forcing(net: PackedNetwork, edges: NDArray[np.datetime64]) -> Forcing:
+    """
+    Time-average and assemble per-segment chainage stations.
+
+    Parameters
+    ----------
+    net: PackedNetwork
+        Validated, packed ISG network.
+    edges: np.ndarray
+        Shape ``(nperiod + 1,)``, dtype datetime64. Strictly increasing
+        period boundaries, e.g. from :func:`~imod.common.utilities.isg.validation.validate_times`.
+
+    Returns
+    -------
+    Forcing
+
+    Raises
+    ------
+    ValueError
+        If a structure's segment has no calculation points to interpolate
+        its bottom, resistance and infiltration factor from.
+    """
+    edges = np.asarray(edges, dtype="datetime64[ns]")
+    cp = net.calc_points
+    st = net.structures
+    nseg = net.geometry.seg_offsets.size - 1
+
+    cp_stage = _average_all(cp.time, cp.offsets, cp.stage, edges)
+    cp_bottom = _average_all(cp.time, cp.offsets, cp.bottom, edges)
+    cp_resistance = _average_all(cp.time, cp.offsets, cp.resistance, edges)
+    cp_factor = _average_all(cp.time, cp.offsets, cp.factor, edges)
+
+    st_stage_up = _average_all(st.time, st.offsets, st.stage_up, edges)
+    st_stage_down = _average_all(st.time, st.offsets, st.stage_down, edges)
+
+    station_chainage: list[float] = []
+    station_stage: list[NDArray[np.float64]] = []
+    station_bottom: list[NDArray[np.float64]] = []
+    station_resistance: list[NDArray[np.float64]] = []
+    station_factor: list[NDArray[np.float64]] = []
+    seg_offsets = np.zeros(nseg + 1, dtype=np.int64)
+
+    count = 0
+    for segment in range(nseg):
+        rows: list[
+            tuple[
+                float,
+                int,
+                NDArray[np.float64],
+                NDArray[np.float64],
+                NDArray[np.float64],
+                NDArray[np.float64],
+            ]
+        ] = []
+        cp_idx = np.flatnonzero(cp.segment == segment)
+        for i in cp_idx:
+            rows.append(
+                (
+                    float(cp.chainage[i]),
+                    SIDE_UPSTREAM,
+                    cp_stage[:, i],
+                    cp_bottom[:, i],
+                    cp_resistance[:, i],
+                    cp_factor[:, i],
+                )
+            )
+
+        struct_idx = np.flatnonzero(st.segment == segment)
+        if struct_idx.size > 0 and cp_idx.size == 0:
+            raise ValueError(
+                f"Structure on segment {segment} has no calculation points "
+                "to interpolate bottom, resistance and infiltration factor "
+                "from."
+            )
+        cp_order = cp_idx[np.argsort(cp.chainage[cp_idx], kind="stable")]
+        cp_distance = cp.chainage[cp_order]
+        nperiod = edges.size - 1
+        for i in struct_idx:
+            dist = float(st.chainage[i])
+            bottom_i = np.array(
+                [
+                    np.interp(dist, cp_distance, cp_bottom[p, cp_order])
+                    for p in range(nperiod)
+                ]
+            )
+            resistance_i = np.array(
+                [
+                    np.interp(dist, cp_distance, cp_resistance[p, cp_order])
+                    for p in range(nperiod)
+                ]
+            )
+            factor_i = np.array(
+                [
+                    np.interp(dist, cp_distance, cp_factor[p, cp_order])
+                    for p in range(nperiod)
+                ]
+            )
+            rows.append(
+                (
+                    dist,
+                    SIDE_UPSTREAM,
+                    st_stage_up[:, i],
+                    bottom_i,
+                    resistance_i,
+                    factor_i,
+                )
+            )
+            rows.append(
+                (
+                    dist,
+                    SIDE_DOWNSTREAM,
+                    st_stage_down[:, i],
+                    bottom_i,
+                    resistance_i,
+                    factor_i,
+                )
+            )
+
+        rows.sort(key=lambda row: (row[0], row[1]))
+        for dist, _, stage_col, bottom_col, resistance_col, factor_col in rows:
+            station_chainage.append(dist)
+            station_stage.append(stage_col)
+            station_bottom.append(bottom_col)
+            station_resistance.append(resistance_col)
+            station_factor.append(factor_col)
+        count += len(rows)
+        seg_offsets[segment + 1] = count
+
+    return Forcing(
+        chainage=np.asarray(station_chainage, dtype=np.float64),
+        stage=np.asarray(station_stage, dtype=np.float64).T,
+        bottom=np.asarray(station_bottom, dtype=np.float64).T,
+        resistance=np.asarray(station_resistance, dtype=np.float64).T,
+        factor=np.asarray(station_factor, dtype=np.float64).T,
+        seg_offsets=seg_offsets,
+    )
+
+
+def _dedup_first(chainage: NDArray[np.float64]) -> NDArray[np.bool_]:
+    """Mask selecting the first station of each run of equal chainage."""
+    mask = np.ones(chainage.shape[0], dtype=np.bool_)
+    mask[1:] = chainage[1:] != chainage[:-1]
+    return mask
+
+
+def _dedup_last(chainage: NDArray[np.float64]) -> NDArray[np.bool_]:
+    """Mask selecting the last station of each run of equal chainage."""
+    mask = np.ones(chainage.shape[0], dtype=np.bool_)
+    mask[:-1] = chainage[1:] != chainage[:-1]
+    return mask
+
+
+def _interp_rows(
+    x: NDArray[np.float64], xp: NDArray[np.float64], fp: NDArray[np.float64]
+) -> NDArray[np.float64]:
+    """
+    Linear interpolation of multi-row ``fp`` at query points ``x``.
+
+    ``xp`` must be strictly increasing (no duplicates). Holds the first or
+    last station's value constant for queries outside ``[xp[0], xp[-1]]``.
+
+    Parameters
+    ----------
+    x: np.ndarray
+        Shape ``(npoint,)``. Query chainages.
+    xp: np.ndarray
+        Shape ``(nstation,)``. Station chainages, strictly increasing.
+    fp: np.ndarray
+        Shape ``(nperiod, nstation)``. Station values per period.
+
+    Returns
+    -------
+    np.ndarray
+        Shape ``(nperiod, npoint)``.
+    """
+    if xp.size == 1:
+        return np.broadcast_to(fp[:, [0]], (fp.shape[0], x.size))
+
+    x_clipped = np.clip(x, xp[0], xp[-1])
+    idx = np.searchsorted(xp, x_clipped, side="right") - 1
+    idx = np.clip(idx, 0, xp.size - 2)
+    x0 = xp[idx]
+    x1 = xp[idx + 1]
+    span = x1 - x0
+    t = np.where(span > 0, (x_clipped - x0) / np.where(span > 0, span, 1.0), 0.0)
+    f0 = fp[:, idx]
+    f1 = fp[:, idx + 1]
+    return f0 + t[np.newaxis, :] * (f1 - f0)
+
+
+def interpolate_forcing(
+    forcing: Forcing,
+    seg: NDArray[np.int64],
+    chainage: NDArray[np.float64],
+    side: NDArray[np.int64],
+) -> tuple[
+    NDArray[np.float64], NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]
+]:
+    """
+    Interpolate stage, bottom, resistance and infiltration factor at sample
+    points, vectorized over the sample points.
+
+    Interpolation along a segment is linear in chainage between stations;
+    outside the first/last station on a segment, the value is held constant
+    (nearest station). At a structure, two stations share the same chainage:
+    ``side`` selects which applies to a sample exactly at that chainage
+    (``0``: upstream/before; ``1``: downstream/after, see
+    :data:`SIDE_UPSTREAM`/:data:`SIDE_DOWNSTREAM`). Samples strictly before
+    or after the structure's chainage are unaffected by ``side`` and
+    interpolate using the matching station.
+
+    Parameters
+    ----------
+    forcing: Forcing
+        Time-averaged forcing stations, from :func:`build_forcing`.
+    seg: np.ndarray
+        Shape ``(npoint,)``, dtype int64. Owning segment index (0-based) of
+        each sample.
+    chainage: np.ndarray
+        Shape ``(npoint,)``. Distance along the owning segment.
+    side: np.ndarray
+        Shape ``(npoint,)``. ``0`` (upstream/before) or ``1``
+        (downstream/after); selects the stage at a structure's chainage.
+
+    Returns
+    -------
+    stage: np.ndarray
+        Shape ``(nperiod, npoint)``.
+    bottom: np.ndarray
+        Shape ``(nperiod, npoint)``.
+    resistance: np.ndarray
+        Shape ``(nperiod, npoint)``.
+    factor: np.ndarray
+        Shape ``(nperiod, npoint)``.
+    """
+    seg = np.asarray(seg, dtype=np.int64)
+    chainage = np.asarray(chainage, dtype=np.float64)
+    side = np.asarray(side, dtype=np.int64)
+    npoint = seg.size
+    nperiod = forcing.stage.shape[0]
+
+    stage = np.empty((nperiod, npoint), dtype=np.float64)
+    bottom = np.empty((nperiod, npoint), dtype=np.float64)
+    resistance = np.empty((nperiod, npoint), dtype=np.float64)
+    factor = np.empty((nperiod, npoint), dtype=np.float64)
+
+    for segment in np.unique(seg):
+        mask = seg == segment
+        start, stop = forcing.seg_offsets[segment], forcing.seg_offsets[segment + 1]
+        seg_chainage = forcing.chainage[start:stop]
+        seg_stage = forcing.stage[:, start:stop]
+        seg_bottom = forcing.bottom[:, start:stop]
+        seg_resistance = forcing.resistance[:, start:stop]
+        seg_factor = forcing.factor[:, start:stop]
+
+        query_chainage = chainage[mask]
+        query_side = side[mask]
+
+        first_mask = _dedup_first(seg_chainage)
+        last_mask = _dedup_last(seg_chainage)
+
+        stage_first = _interp_rows(
+            query_chainage, seg_chainage[first_mask], seg_stage[:, first_mask]
+        )
+        stage_last = _interp_rows(
+            query_chainage, seg_chainage[last_mask], seg_stage[:, last_mask]
+        )
+        use_upstream = (query_side == SIDE_UPSTREAM)[np.newaxis, :]
+        stage[:, mask] = np.where(use_upstream, stage_first, stage_last)
+
+        bottom[:, mask] = _interp_rows(
+            query_chainage, seg_chainage[first_mask], seg_bottom[:, first_mask]
+        )
+        resistance[:, mask] = _interp_rows(
+            query_chainage, seg_chainage[first_mask], seg_resistance[:, first_mask]
+        )
+        factor[:, mask] = _interp_rows(
+            query_chainage, seg_chainage[first_mask], seg_factor[:, first_mask]
+        )
+
+    return stage, bottom, resistance, factor
