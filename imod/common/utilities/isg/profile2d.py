@@ -19,8 +19,8 @@ Following iMOD5's ISGGRID and the spike (``spike_isg_wetted.py``):
   replaced by 1 for ``Zp == 0``, which includes sections without HREF.
 * The stage, resistance and infiltration factor are constant per section and
   period (:func:`centerline_forcing_2d`): the conductance-weighted forcing of
-  the section's own segment centerline in the cell holding the section's
-  centerline location, falling back to the segment's nearest populated
+  all segment centerlines (as in the spike) in the cell holding the
+  section's centerline location, falling back to the nearest populated
   centerline cell.
 
 Pieces become :class:`~imod.common.utilities.isg.aggregate.Contributions`
@@ -281,23 +281,37 @@ def _geo_index(
     return i, j, inside
 
 
+def _lerp(
+    values: NDArray[np.float64],
+    lower: NDArray[np.int64],
+    upper: NDArray[np.int64],
+    t: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """Interpolate ``(n_period, n_station)`` station values at sample points."""
+    return (1.0 - t) * values[:, lower] + t * values[:, upper]
+
+
+#: Maximum number of entries of a (sections x populated cells) distance block
+#: in the nearest-cell fallback; bounds its memory to ~8 MB.
+_DISTANCE_BLOCK = 1_000_000
+
+
 def centerline_forcing_2d(
     net: PackedNetwork, forcing: Forcing, grid: GridSpec
 ) -> RowForcing:
     """
-    Per-section forcing of 2-D cross-sections from their segment centerline.
+    Per-section forcing of 2-D cross-sections from the segment centerlines.
 
-    Each segment's centerline is sampled at equal chainage intervals of at
-    most half a cell (sample centres ``(k + 0.5) * spacing``); forcing is
-    interpolated at every sample (downstream stage at a structure). Per
-    target cell the samples of that segment give conductance
-    ``spacing / resistance`` weights: stage and infiltration factor are
-    conductance-weighted means and resistance is total length over total
-    conductance. A section takes the forcing of the cell holding its
-    centerline location (its chainage, clipped to the segment); if that cell
-    holds no sample of the segment (e.g. it lies outside the grid), the
-    populated centerline cell of the segment with the nearest cell centre is
-    used.
+    As in the spike, every segment centerline (with forcing stations) is
+    sampled at equal chainage intervals of at most half a cell (sample
+    centres ``(k + 0.5) * spacing``); forcing is interpolated at every sample
+    (downstream stage at a structure). Per target cell, the samples of *all*
+    segments give conductance ``spacing / resistance`` weights: stage and
+    infiltration factor are conductance-weighted means and resistance is
+    total length over total conductance. A section takes the forcing of the
+    cell holding its centerline location (its chainage, clipped to the
+    segment); if that cell holds no sample (e.g. it lies outside the grid),
+    the populated centerline cell with the nearest cell centre is used.
 
     Parameters
     ----------
@@ -319,8 +333,8 @@ def centerline_forcing_2d(
     Raises
     ------
     ValueError
-        If a section with pixels on the grid belongs to a segment whose
-        centerline has no sample on the grid.
+        If sections have pixels on the grid, but no centerline sample of any
+        segment lies on the grid.
     """
     sections = net.sections
     nsection = sections.segment.size
@@ -332,65 +346,97 @@ def centerline_forcing_2d(
     rect = _rectangles(net)
     needed = np.zeros(nsection, dtype=np.bool_)
     needed[rect.section[_overlaps_grid(rect, grid)]] = True
+    if not needed.any():
+        return RowForcing(
+            base=np.zeros((n_period, nsection)),
+            stage=stage,
+            resistance=resistance,
+            factor=factor,
+        )
 
+    # Sample all segment centerlines with forcing stations.
     c = grid.cellsize
     spacing = 0.5 * c
-    for seg in np.unique(sections.segment[needed]):
-        segment = int(seg)
+    nseg = forcing.seg_offsets.size - 1
+    seg_parts: list[NDArray[np.int64]] = []
+    s_parts: list[NDArray[np.float64]] = []
+    h_parts: list[NDArray[np.float64]] = []
+    key_parts: list[NDArray[np.int64]] = []
+    for segment in range(nseg):
+        if forcing.seg_offsets[segment] == forcing.seg_offsets[segment + 1]:
+            continue
         length = float(net.geometry.seg_length[segment])
         count = max(1, math.ceil(length / spacing))
         h = length / count
         s = np.asarray((np.arange(count) + 0.5) * h, dtype=np.float64)
         i, j, inside = _geo_index(*_point_at(net, segment, s), grid)
-        section_idx = np.flatnonzero(needed & (sections.segment == segment))
-        if not inside.any():
-            raise ValueError(
-                f"2-D section {int(section_idx[0])} of segment {segment}: the "
-                "segment centerline has no sample on the target grid, so no "
-                "stage, resistance and infiltration factor can be assigned."
-            )
-        key = j[inside] * grid.ncol + i[inside]
-        order = np.argsort(key, kind="stable")
-        s = s[inside][order]
-        cells, start, nsample = np.unique(
-            key[order], return_index=True, return_counts=True
-        )
+        n_inside = int(inside.sum())
+        seg_parts.append(np.full(n_inside, segment, dtype=np.int64))
+        s_parts.append(s[inside])
+        h_parts.append(np.full(n_inside, h))
+        key_parts.append(j[inside] * grid.ncol + i[inside])
 
-        lower, upper, t = station_weights(
-            forcing,
-            np.full(s.size, segment, dtype=np.int64),
-            s,
-            np.full(s.size, SIDE_DOWNSTREAM, dtype=np.int64),
+    key = np.concatenate(key_parts) if key_parts else np.zeros(0, dtype=np.int64)
+    if key.size == 0:
+        first = int(np.flatnonzero(needed)[0])
+        raise ValueError(
+            f"2-D section {first} has pixels on the target grid, but no "
+            "segment centerline has a sample on the target grid, so no "
+            "stage, resistance and infiltration factor can be assigned."
         )
-        w0 = 1.0 - t
-        cond = h / (
-            w0 * forcing.resistance[:, lower] + t * forcing.resistance[:, upper]
-        )
-        sample_stage = w0 * forcing.stage[:, lower] + t * forcing.stage[:, upper]
-        sample_factor = w0 * forcing.factor[:, lower] + t * forcing.factor[:, upper]
-        # Samples are sorted by cell: sum per cell for all periods at once.
-        cond_sum = np.add.reduceat(cond, start, axis=1)
-        stage_sum = np.add.reduceat(cond * sample_stage, start, axis=1)
-        factor_sum = np.add.reduceat(cond * sample_factor, start, axis=1)
-        length_sum = nsample * h
+    order = np.argsort(key, kind="stable")
+    sample_seg = np.concatenate(seg_parts)[order]
+    sample_s = np.concatenate(s_parts)[order]
+    sample_h = np.concatenate(h_parts)[order]
+    cells, start = np.unique(key[order], return_index=True)
 
-        # Section location -> own cell if populated, else nearest populated.
-        sx, sy = _point_at(net, segment, sections.chainage[section_idx])
-        si, sj, sinside = _geo_index(sx, sy, grid)
-        skey = sj * grid.ncol + si
-        pos = np.clip(np.searchsorted(cells, skey), 0, cells.size - 1)
-        found = sinside & (cells[pos] == skey)
+    lower, upper, t = station_weights(
+        forcing,
+        sample_seg,
+        sample_s,
+        np.full(sample_s.size, SIDE_DOWNSTREAM, dtype=np.int64),
+    )
+    cond = sample_h / _lerp(forcing.resistance, lower, upper, t)
+    # Samples are sorted by cell: sum per cell for all periods at once.
+    cond_sum = np.add.reduceat(cond, start, axis=1)
+    stage_sum = np.add.reduceat(
+        cond * _lerp(forcing.stage, lower, upper, t), start, axis=1
+    )
+    factor_sum = np.add.reduceat(
+        cond * _lerp(forcing.factor, lower, upper, t), start, axis=1
+    )
+    length_sum = np.add.reduceat(sample_h, start)
+
+    # Section centerline locations, grouped by segment once.
+    section_idx = np.flatnonzero(needed)
+    by_segment = section_idx[np.argsort(sections.segment[section_idx], kind="stable")]
+    segments, first_idx = np.unique(sections.segment[by_segment], return_index=True)
+    bounds = np.append(first_idx, by_segment.size)
+    sx = np.empty(by_segment.size)
+    sy = np.empty(by_segment.size)
+    for seg, a, b in zip(segments, bounds[:-1], bounds[1:]):
+        sx[a:b], sy[a:b] = _point_at(net, int(seg), sections.chainage[by_segment[a:b]])
+
+    # Own cell if populated, else nearest populated cell (in bounded blocks).
+    si, sj, sinside = _geo_index(sx, sy, grid)
+    skey = sj * grid.ncol + si
+    pos = np.clip(np.searchsorted(cells, skey), 0, cells.size - 1)
+    chosen = pos.copy()
+    missing = np.flatnonzero(~(sinside & (cells[pos] == skey)))
+    if missing.size > 0:
         centre_x = grid.xmin + (cells % grid.ncol + 0.5) * c
         centre_y = grid.ymax - (cells // grid.ncol + 0.5) * c
-        distance2 = (sx[:, np.newaxis] - centre_x) ** 2 + (
-            sy[:, np.newaxis] - centre_y
-        ) ** 2
-        nearest = np.argmin(distance2, axis=1)
-        chosen = np.where(found, pos, nearest)
+        block = max(1, _DISTANCE_BLOCK // cells.size)
+        for a in range(0, missing.size, block):
+            m = missing[a : a + block]
+            distance2 = (sx[m, np.newaxis] - centre_x) ** 2 + (
+                sy[m, np.newaxis] - centre_y
+            ) ** 2
+            chosen[m] = np.argmin(distance2, axis=1)
 
-        stage[:, section_idx] = stage_sum[:, chosen] / cond_sum[:, chosen]
-        factor[:, section_idx] = factor_sum[:, chosen] / cond_sum[:, chosen]
-        resistance[:, section_idx] = length_sum[chosen] / cond_sum[:, chosen]
+    stage[:, by_segment] = stage_sum[:, chosen] / cond_sum[:, chosen]
+    factor[:, by_segment] = factor_sum[:, chosen] / cond_sum[:, chosen]
+    resistance[:, by_segment] = length_sum[chosen] / cond_sum[:, chosen]
 
     return RowForcing(
         base=np.zeros((n_period, nsection)),

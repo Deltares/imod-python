@@ -255,17 +255,13 @@ def test_nearest_centerline_fallback() -> None:
 
 def test_no_centerline_raises() -> None:
     grid = square_grid()
-    # Segment 1's centerline lies entirely outside the grid; its section's
-    # pixel lies inside.
+    # No segment centerline has a sample on the grid; the pixel lies inside.
     net = make_2d_network(
-        [TOP_ROW, [(100.0, 15.0), (120.0, 15.0)]],
-        [
-            (0, 5.0, 10.0, 10.0, 0.0, [(5.0, 15.0, 0.0, 0.0)]),
-            (1, 5.0, 10.0, 10.0, 0.0, [(5.0, 5.0, 0.0, 0.0)]),
-        ],
+        [[(100.0, 15.0), (120.0, 15.0)]],
+        [(0, 5.0, 10.0, 10.0, 0.0, [(5.0, 15.0, 0.0, 0.0)])],
     )
-    forcing = linear_forcing([[3.0]], nseg=2)
-    with pytest.raises(ValueError, match="section 1 .*segment 1"):
+    forcing = linear_forcing([[3.0]])
+    with pytest.raises(ValueError, match="section 0 .*no segment centerline"):
         centerline_forcing_2d(net, forcing, grid)
 
     # A section without any pixel on the grid needs no forcing.
@@ -276,9 +272,45 @@ def test_no_centerline_raises() -> None:
             (1, 5.0, 10.0, 10.0, 0.0, [(105.0, 15.0, 0.0, 0.0)]),
         ],
     )
-    rows = centerline_forcing_2d(outside, forcing, grid)
+    rows = centerline_forcing_2d(outside, linear_forcing([[3.0]], nseg=2), grid)
     assert np.isnan(rows.stage[0, 1])
     np.testing.assert_allclose(rows.stage[0, 0], 3.0)
+
+
+def test_other_segment_centerline_used() -> None:
+    grid = square_grid()
+    # Segment 1's centerline lies entirely outside the grid, its section's
+    # pixel inside: the nearest cell populated by segment 0 (cell 1, nearest
+    # to x = 105) gives the forcing, as in the spike.
+    net = make_2d_network(
+        [TOP_ROW, [(100.0, 15.0), (120.0, 15.0)]],
+        [
+            (0, 5.0, 10.0, 10.0, 0.0, [(5.0, 15.0, 0.0, 0.0)]),
+            (1, 5.0, 10.0, 10.0, 0.0, [(5.0, 5.0, 0.0, 0.0)]),
+        ],
+    )
+    forcing = linear_forcing([[3.0, 13.0]], chainage=(0.0, 20.0), nseg=2)
+    forcing = forcing._replace(stage=np.array([[3.0, 13.0, 50.0, 50.0]]))
+    rows = centerline_forcing_2d(net, forcing, grid)
+    # Cell 1 holds segment 0 samples s = 12.5, 17.5: stage 9.25 and 11.75.
+    np.testing.assert_allclose(rows.stage[0, 1], 10.5)
+    np.testing.assert_allclose(rows.stage[0, 0], 5.5)
+
+
+def test_segments_pooled_per_cell() -> None:
+    grid = square_grid()
+    # Segment 1 runs through cell 0 only; cell 0 pools the samples of both
+    # segments (equal lengths and resistances): stage (3 + 7) / 2.
+    net = make_2d_network(
+        [TOP_ROW, [(0.0, 15.0), (10.0, 15.0)]],
+        [(0, 5.0, 10.0, 10.0, 0.0, [(5.0, 15.0, 0.0, 0.0)])],
+    )
+    forcing = linear_forcing([[3.0]], nseg=2)
+    forcing = forcing._replace(stage=np.array([[3.0, 7.0]]))
+    rows = centerline_forcing_2d(net, forcing, grid)
+    np.testing.assert_allclose(rows.stage[0, 0], 5.0)
+    # Total length 20 over total conductance 4 * 5 / 5.
+    np.testing.assert_allclose(rows.resistance[0, 0], 5.0)
 
 
 def test_packed_fixture_end_to_end() -> None:
