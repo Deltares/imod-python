@@ -28,6 +28,7 @@ def rasterize_isg(
     resolution: float = 0.5,
 ) -> xr.Dataset: ...
 
+
 class River:
     @classmethod
     def from_imod5_isg(

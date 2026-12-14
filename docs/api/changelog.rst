@@ -18,6 +18,23 @@ The format is based on `Keep a Changelog`_, and this project adheres to
   without its associated files, and also returns the index column and the
   extension of the associated files. The old private name ``_read_ipf`` keeps
   working as an alias.
+- :func:`imod.prepare.rasterize_isg` to rasterize the wetted river
+  cross-sections of an ISG network onto a structured grid, per time period,
+  as conductance, stage, infiltration factor and bottom elevation. The
+  ``time`` coordinate of the output holds the start of each half-open
+  rasterization period, averaged (weighted by duration) over ``times``.
+- :meth:`imod.mf6.River.from_imod5_isg` to construct a River and Drainage
+  package pair directly from an iMOD5 ISG river network, rasterizing onto
+  the horizontal grid of the target discretization and splitting total
+  conductance into River (``f * C``) and Drainage (``(1 - f) * C``)
+  conductance with the existing infiltration-factor convention.
+- :meth:`imod.mf6.GroundwaterFlowModel.from_imod5_data` and
+  :meth:`imod.mf6.Modflow6Simulation.from_imod5_data` now convert projectfile
+  ISG river systems ("isg" and numbered "isg-N" keys) into River/Drainage
+  package pairs with :meth:`imod.mf6.River.from_imod5_isg`, instead of
+  leaving them unconverted. SFR routing networks ("sfr" keys) are not ISG
+  river packages and remain unconverted and skipped with a warning, as
+  before.
 
 =======
 

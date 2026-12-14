@@ -320,6 +320,7 @@ Flow Packages
     Recharge.reallocate
     River
     River.from_imod5_data
+    River.from_imod5_isg
     River.mask
     River.regrid_like
     River.cleanup
