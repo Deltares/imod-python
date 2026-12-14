@@ -9,6 +9,7 @@ import pytest
 import xarray as xr
 
 import imod
+import imod.mf6.utilities.imod5_isg as imod5_isg_module
 from imod.common.utilities.isg.activation import active_intervals, resolve_activation
 from imod.mf6.utilities.imod5_isg import add_isg_packages, isg_system_packages
 from imod.prepare import rasterize_isg
@@ -208,7 +209,6 @@ def test_bottom_min_over_active_only():
 
 
 def test_repeat_alias_intervals_rasterized_separately(monkeypatch):
-    import imod.mf6.utilities.imod5_isg as imod5_isg_module
 
     summer = make_single_segment_isg(wlvl=(10.0,) * 4)
     winter = make_single_segment_isg(wlvl=(9.0,) * 4)
@@ -265,6 +265,36 @@ def test_too_few_times_raises():
             ALLOCATION,
             DISTRIBUTING,
         )
+
+
+def test_grid_error_names_system():
+    # A single column cannot determine the cell size.
+    idomain = make_dis()["idomain"].isel(x=[0])
+    dis = make_dis(idomain)
+    with pytest.raises(ValueError, match="ISG system isg-3: target_grid"):
+        isg_system_packages(
+            "isg-3",
+            {"isg": [make_single_segment_isg()], "time": [None], "layer": [0]},
+            TIMES,
+            dis,
+            make_npf(make_dis()),
+            ALLOCATION,
+            DISTRIBUTING,
+        )
+
+
+def test_empty_system_logged(monkeypatch):
+    messages = []
+
+    def info(message: str, *args: Any, **kwargs: Any) -> None:
+        messages.append(message)
+
+    monkeypatch.setattr(imod5_isg_module.logger, "info", info)
+    dry = make_single_segment_isg(wlvl=(8.0,) * 4)
+    riv, drn = convert({"isg": [dry], "time": [None], "layer": [0]}, "isg-2")
+    assert riv is None
+    assert drn is None
+    assert any(message.startswith("ISG system isg-2: no") for message in messages)
 
 
 def test_key_collision_raises():

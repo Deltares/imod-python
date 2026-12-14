@@ -12,6 +12,8 @@ import pandas as pd
 import xarray as xr
 
 from imod.common.utilities.isg.activation import active_intervals, resolve_activation
+from imod.common.utilities.isg.validation import validate_target_grid, validate_times
+from imod.logging import logger
 from imod.mf6.dis import StructuredDiscretization
 from imod.mf6.drn import Drainage
 from imod.mf6.npf import NodePropertyFlow
@@ -168,7 +170,9 @@ def isg_system_packages(
     Raises
     ------
     ValueError
-        If ``times`` contains fewer than two times, the lists of the system
+        If ``times`` contains fewer than two times or invalid times, the
+        horizontal grid of ``target_dis`` cannot be rasterized on (see
+        :func:`imod.prepare.rasterize_isg`), the lists of the system
         have unequal lengths, or the activation of
         entries is invalid or ambiguous (see
         :func:`imod.common.utilities.isg.activation.resolve_activation` and
@@ -180,13 +184,18 @@ def isg_system_packages(
             f"ISG system {system}: at least two times (a start and an end) are "
             f"required to rasterize ISG data, got {len(times)}"
         )
+    template = target_dis.dataset["idomain"].isel(layer=0, drop=True)
+    try:
+        validate_target_grid(template)
+        validate_times(times)
+    except ValueError as error:
+        raise ValueError(f"ISG system {system}: {error}") from error
     sim_start = pd.Timestamp(times[0]).to_pydatetime()
     sim_end = pd.Timestamp(times[-1]).to_pydatetime()
     edges = np.array(times, dtype="datetime64[ns]")
     events = resolve_activation(system, system_data["time"], sim_start, sim_end)
     intervals = active_intervals(system, events, edges)
 
-    template = target_dis.dataset["idomain"].isel(layer=0, drop=True)
     rasterized = [
         rasterize_isg(system_data["isg"][entry], template, list(times[first : end + 1]))
         for entry, first, end in intervals
@@ -213,10 +222,14 @@ def isg_system_packages(
         )
         rivers.append(riv)
         drainages.append(drn)
-    return (
-        _concat_packages(rivers, edges[:-1]),
-        _concat_packages(drainages, edges[:-1]),
-    )
+    river = _concat_packages(rivers, edges[:-1])
+    drainage = _concat_packages(drainages, edges[:-1])
+    if river is None and drainage is None:
+        logger.info(
+            f"ISG system {system}: no active wet cells, no River or Drainage "
+            "package is added."
+        )
+    return river, drainage
 
 
 def add_isg_packages(
