@@ -200,10 +200,18 @@ segments, chunks or stress periods are acceptable when justified.
    conductance-weighted centerline-cell forcing sampled at spacing at most
    half a cell, falling back to the nearest populated centerline cell if
    needed, as in the spike. If none exists, raise an error.
-6. Group samples or pixel pieces by cell and section (also flood status
-   for 2-D), sort by wetting level and use prefix sums/minima and binary
-   searches per period. A sample or pixel is wet only below stage, not at
-   equality. Sum conductance across overlaps and compute stage and factor
+6. For 1-D, evaluate each footprint sample individually per period, with
+   forcing interpolated exactly at its segment chainage from static station
+   weights (downstream stage at a structure's chainage). A sample is wet if
+   its height above the section minimum is below ``stage - BTML`` and adds
+   ``area / resistance``. Forcing varies along the chainage, so samples
+   rarely share forcing and grouping them (the spike uses each group's mean
+   chainage) would only approximate this; use a Numba kernel over samples
+   and period chunks instead. For 2-D, group pixel pieces by cell, section
+   and flood status, where forcing is constant per section and period;
+   sort by wetting level and use prefix sums/minima and binary searches per
+   period. A sample or pixel is wet only below stage, not at equality.
+   Sum conductance across overlaps and compute stage and factor
    using conductance weights. Compute the minimum elevation that is wet at
    least once across *all* chunks. Clip weighted stage up to the static
    bottom, as the analytic spike does, and record a diagnostic count.
