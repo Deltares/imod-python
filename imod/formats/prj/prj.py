@@ -802,8 +802,13 @@ def _process_timestring_period(timestring: str) -> datetime:
     of the iMOD calendar, avoiding collisions.
 
     Raises a ValueError if the time string cannot be used for a repeating
-    period.
+    period, e.g. February 29, which does not occur in every year.
     """
+    if timestring[:6] == "29-02-":
+        raise ValueError(
+            f"Time string {timestring} cannot be used for a repeating period: "
+            "February 29 does not occur in non-leap years."
+        )
     # The year of a repeating period is not used, iMOD5 project files may
     # therefore contain years such as 0000, which datetime cannot represent.
     # Replace the year before parsing "dd-mm-yyyy" or "dd-mm-yyyy hh:mm:ss".

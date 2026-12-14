@@ -41,6 +41,7 @@ from imod.mf6.riv import River
 from imod.mf6.sto import StorageCoefficient
 from imod.mf6.utilities.chd_concat import concat_layered_chd_packages
 from imod.mf6.utilities.imod5_converter import mask_topsystem_packages_with_ibound
+from imod.mf6.utilities.imod5_isg import add_isg_packages, isg_system_packages
 from imod.mf6.validation_settings import ValidationSettings
 from imod.mf6.wel import LayeredWell, Well
 from imod.prepare.topsystem.default_allocation_methods import (
@@ -228,6 +229,13 @@ class GroundwaterFlowModel(Modflow6Model):
         projectfile to the simulation. Output Control (OC) must be added
         manually after importing.
 
+        ISG river systems ("isg" and "isg-N" keys) are converted to a River
+        and Drainage package per system, see
+        :meth:`imod.mf6.River.from_imod5_isg`, stored under the keys
+        ``f"{system}riv"`` and ``f"{system}drn"``, e.g. "isg-1riv". The
+        allocation and distributing options for rivers are used. SFR systems
+        ("sfr" keys) are not converted and are skipped with a warning.
+
         Parameters
         ----------
         imod5_data: dict[str, dict[str, GridDataArray]]
@@ -243,6 +251,11 @@ class GroundwaterFlowModel(Modflow6Model):
                 * Times of wells with associated timeseries are resampled to these times
                 * Start- and end times in the list are used to repeat the stresses
                   of periodic data (e.g. river stages in iMOD5 for "summer", "winter")
+                * Period edges for rasterizing ISG river systems. If the time
+                  discretization of the simulation contains additional times,
+                  the rasterized ISG values remain stepwise constant within
+                  these periods. Include such times in ``times`` to average
+                  ISG values over the shorter periods.
 
         allocation_options: SimulationAllocationOptions
             object containing the allocation options per package type.
@@ -335,11 +348,11 @@ class GroundwaterFlowModel(Modflow6Model):
 
         # now import the non-singleton packages'
         imod5_keys = list(imod5_data.keys())
-        isg_keys = [key for key in imod5_keys if key[0:3] in ("isg", "sfr")]
-        if isg_keys:
+        sfr_keys = [key for key in imod5_keys if key[0:3] == "sfr"]
+        if sfr_keys:
             imod.logging.logger.log(
                 loglevel=LogLevel.WARNING,
-                message=f"ISG data is not converted, skipping: {isg_keys}",
+                message=f"ISG data is not converted, skipping: {sfr_keys}",
                 additional_depth=0,
             )
 
@@ -426,6 +439,20 @@ class GroundwaterFlowModel(Modflow6Model):
                 result[riv_key + "riv"] = riv_pkg
             if riv_drn_pkg is not None:
                 result[riv_key + "drn"] = riv_drn_pkg
+
+        # import ISG river systems
+        isg_keys = [key for key in imod5_keys if key[0:3] == "isg"]
+        for isg_key in isg_keys:
+            isg_riv_pkg, isg_drn_pkg = isg_system_packages(
+                isg_key,
+                imod5_data[isg_key],
+                times,
+                dis_pkg,
+                npf_pkg,
+                allocation_options.riv,
+                distributing_options.riv,
+            )
+            add_isg_packages(result, isg_key, isg_riv_pkg, isg_drn_pkg)
 
         # import hfb
         hfb_keys = [key for key in imod5_keys if key[0:3] == "hfb"]
