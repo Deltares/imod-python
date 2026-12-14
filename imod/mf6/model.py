@@ -18,6 +18,7 @@ from jinja2 import Template
 
 import imod
 from imod.common.interfaces.imodel import IModel
+from imod.common.interfaces.itopsystembc import ITopSystemBoundaryCondition
 from imod.common.serializer import EngineType
 from imod.common.statusinfo import NestedStatusInfo, StatusInfo, StatusInfoBase
 from imod.common.utilities.dump_model import dump_model
@@ -731,8 +732,18 @@ class Modflow6Model(collections.UserDict[str, Package], IModel, abc.ABC):
 
             clipped[pkg_name] = clipped_boundary_condition
 
+            # This also purges the top-system packages that are empty.
             mask_topsystem_where_bc(
                 clipped, clipped_boundary_condition, ignore_time_purge_empty
+            )
+            # The other packages can also be empty after clipping.
+            other_packages = [
+                name
+                for name, package in clipped.items()
+                if not isinstance(package, ITopSystemBoundaryCondition)
+            ]
+            clipped.purge_empty_packages(
+                ignore_time=ignore_time_purge_empty, package_names=other_packages
             )
         else:
             clipped.purge_empty_packages(ignore_time=ignore_time_purge_empty)

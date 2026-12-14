@@ -53,7 +53,7 @@ def rectangle_with_lakes():
     gwf_model["chd"] = imod.mf6.ConstantHead(
         head, print_input=True, print_flows=True, save_flows=True
     )
-    gwf_model["chd"] = imod.mf6.SpecificStorage(
+    gwf_model["sto"] = imod.mf6.SpecificStorage(
         specific_storage=1.0e-5,
         specific_yield=0.15,
         convertible=0,
