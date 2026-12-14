@@ -346,7 +346,25 @@ def _evaluate_samples(
     return cond, stage_w, factor_w, bottom
 
 
-def aggregate_periods(samples: "Samples", forcing: Forcing, n_cell: int) -> PartialSums:
+def sample_weights(
+    samples: "Samples", forcing: Forcing
+) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.float64]]:
+    """Static station weights of footprint samples (downstream side)."""
+    return station_weights(
+        forcing,
+        samples.seg,
+        samples.chainage,
+        np.full(samples.seg.size, SIDE_DOWNSTREAM, dtype=np.int64),
+    )
+
+
+def aggregate_periods(
+    samples: "Samples",
+    forcing: Forcing,
+    n_cell: int,
+    weights: tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.float64]]
+    | None = None,
+) -> PartialSums:
     """
     Aggregate 1-D footprint samples per cell and period.
 
@@ -367,6 +385,10 @@ def aggregate_periods(samples: "Samples", forcing: Forcing, n_cell: int) -> Part
         Time-averaged forcing stations.
     n_cell: int
         Number of cells in the (flat) target grid.
+    weights: tuple of np.ndarray, optional
+        ``station_weights(forcing, samples.seg, samples.chainage, downstream)``
+        for the samples, to reuse them over period chunks. Computed if
+        omitted.
 
     Returns
     -------
@@ -376,12 +398,9 @@ def aggregate_periods(samples: "Samples", forcing: Forcing, n_cell: int) -> Part
     n = samples.cell.size
     if n == 0:
         return empty_sums(n_period, n_cell)
-    lower, upper, t = station_weights(
-        forcing,
-        samples.seg,
-        samples.chainage,
-        np.full(n, SIDE_DOWNSTREAM, dtype=np.int64),
-    )
+    if weights is None:
+        weights = sample_weights(samples, forcing)
+    lower, upper, t = weights
     cond, stage_w, factor_w, bottom = _evaluate_samples(
         np.ascontiguousarray(samples.cell, dtype=np.int64),
         np.ascontiguousarray(samples.level_rel, dtype=np.float64),
@@ -420,6 +439,36 @@ def merge(a: PartialSums, b: PartialSums) -> PartialSums:
     )
 
 
+@numba.njit(parallel=True, cache=True)
+def _finalize_in_place(
+    cond: NDArray[np.float64],
+    stage: NDArray[np.float64],
+    factor: NDArray[np.float64],
+    bottom: NDArray[np.float64],
+) -> int:
+    """
+    Turn weighted sums into means in place, NaN at dry cell-periods, and clip
+    the stage up to ``bottom``. Returns the number of clipped cell-periods.
+    """
+    n_period, n_cell = cond.shape
+    nclipped = 0
+    for p in range(n_period):
+        for k in numba.prange(n_cell):
+            c = cond[p, k]
+            if c > 0.0:
+                s = stage[p, k] / c
+                factor[p, k] = factor[p, k] / c
+                if s < bottom[k]:
+                    s = bottom[k]
+                    nclipped += 1
+                stage[p, k] = s
+            else:
+                cond[p, k] = np.nan
+                stage[p, k] = np.nan
+                factor[p, k] = np.nan
+    return nclipped
+
+
 def finalize(
     sums: PartialSums,
     grid: GridSpec,
@@ -437,10 +486,17 @@ def finalize(
     bottom is clipped up to the bottom and the number of clipped wet
     cell-periods is logged.
 
+    The ``cond``, ``stage_w`` and ``factor_w`` arrays of ``sums`` are
+    converted in place, period by period, into the output conductance, stage
+    and infiltration factor, so that the peak memory stays close to the
+    output size; ``sums`` must not be used afterwards.
+
     Parameters
     ----------
     sums: PartialSums
-        Sums for all cells of ``grid`` and all periods.
+        Sums for all cells of ``grid`` and all periods. ``cond``,
+        ``stage_w`` and ``factor_w`` must be writable C-contiguous float64
+        arrays.
     grid: GridSpec
         Validated geometry of ``template``.
     template: xr.DataArray
@@ -461,10 +517,13 @@ def finalize(
         If a wet cell has neither a finite bottom nor a finite fallback
         bottom.
     """
-    n_period = sums.cond.shape[0]
+    n_period, n_cell = sums.cond.shape
     cond = sums.cond
-    wet = cond > 0.0
-    wet_any = wet.any(axis=0)
+    stage = sums.stage_w
+    factor = sums.factor_w
+    wet_any = np.zeros(n_cell, dtype=np.bool_)
+    for p in range(n_period):
+        wet_any |= cond[p] > 0.0
     footprint = np.isfinite(sums.bottom)
     bottom = np.where(footprint, sums.bottom, sums.fallback_bottom)
     missing = wet_any & ~np.isfinite(bottom)
@@ -480,13 +539,10 @@ def finalize(
             "wet cell(s) without a wet footprint."
         )
     bottom = np.where(wet_any, bottom, np.nan)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        stage = np.where(wet, sums.stage_w / cond, np.nan)
-        factor = np.where(wet, sums.factor_w / cond, np.nan)
-    clipped = wet & (stage < bottom[np.newaxis, :])
-    nclipped = int(clipped.sum())
+    # Convert the sums in place, so that the peak memory stays close to the
+    # size of the output.
+    nclipped = _finalize_in_place(cond, stage, factor, bottom)
     if nclipped > 0:
-        stage = np.where(clipped, bottom[np.newaxis, :], stage)
         logger.info(
             f"Clipped stage up to bottom elevation at {nclipped} wet cell-period(s)."
         )
@@ -500,7 +556,7 @@ def finalize(
     dims3d = ("time", "y", "x")
     return xr.Dataset(
         {
-            "conductance": (dims3d, np.where(wet, cond, np.nan).reshape(shape3d)),
+            "conductance": (dims3d, cond.reshape(shape3d)),
             "stage": (dims3d, stage.reshape(shape3d)),
             "infiltration_factor": (dims3d, factor.reshape(shape3d)),
             "bottom_elevation": (("y", "x"), bottom.reshape(grid.nrow, grid.ncol)),

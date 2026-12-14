@@ -18,19 +18,24 @@ from imod.common.utilities.isg.aggregate import (
     aggregate_periods,
     empty_sums,
     finalize,
+    sample_weights,
 )
 from imod.common.utilities.isg.forcing import Forcing, build_forcing
 from imod.common.utilities.isg.network import PackedNetwork, load_isg, pack_network
 from imod.common.utilities.isg.profile1d import (
     Samples,
-    _samples_per_cell,
+    _build_edges,
+    _build_profiles,
+    prepare_1d_footprint,
+    prepare_walls,
     sample_1d_footprint,
-    wall_sums_compact,
+    wall_sums,
 )
 from imod.common.utilities.isg.profile2d import (
     centerline_forcing_2d,
     pixel_contributions,
     pixel_pieces,
+    prepare_pixels,
 )
 from imod.common.utilities.isg.validation import (
     GridSpec,
@@ -130,19 +135,30 @@ def _rasterize_1d(
     resolution: float,
     total: PartialSums,
 ) -> None:
-    n = _samples_per_cell(grid.cellsize, resolution)
     n_period = forcing.stage.shape[0]
-    for bbox in _spatial_chunks(grid, n, "1d"):
-        samples = sample_1d_footprint(net, grid, resolution, bbox)
+    # The static geometry is built once per network; spatial chunks only
+    # select from it.
+    edges = _build_edges(net)
+    profiles = _build_profiles(net)
+    geometry = prepare_1d_footprint(net, grid, resolution, edges, profiles)
+    walls = prepare_walls(net, forcing, grid, edges=edges, profiles=profiles)
+    for p0 in range(0, n_period, _PERIOD_CHUNK):
+        periods = slice(p0, min(p0 + _PERIOD_CHUNK, n_period))
+        wall_part = wall_sums(walls, _slice_forcing(forcing, periods))
+        _scatter(total, periods, walls.cells, wall_part)
+    for bbox in _spatial_chunks(grid, geometry.n, "1d"):
+        samples = sample_1d_footprint(net, grid, resolution, bbox, geometry)
+        if samples.cell.size == 0:
+            continue
         cells, local = _compact(samples.cell)
         samples = Samples._make((local, *samples[1:]))
+        weights = sample_weights(samples, forcing)
         for p0 in range(0, n_period, _PERIOD_CHUNK):
             periods = slice(p0, min(p0 + _PERIOD_CHUNK, n_period))
-            chunk_forcing = _slice_forcing(forcing, periods)
-            part = aggregate_periods(samples, chunk_forcing, cells.size)
+            part = aggregate_periods(
+                samples, _slice_forcing(forcing, periods), cells.size, weights
+            )
             _scatter(total, periods, cells, part)
-            wall_cells, wall_part = wall_sums_compact(net, chunk_forcing, grid, bbox)
-            _scatter(total, periods, wall_cells, wall_part)
 
 
 def _rasterize_2d(
@@ -154,8 +170,11 @@ def _rasterize_2d(
     n_period = forcing.stage.shape[0]
     # Section forcing needs the centerlines on the whole grid.
     rows = centerline_forcing_2d(net, forcing, grid)
+    pixels = prepare_pixels(net, grid)
     for bbox in _spatial_chunks(grid, 1, "2d"):
-        contributions = pixel_contributions(pixel_pieces(net, grid, bbox))
+        contributions = pixel_contributions(pixel_pieces(net, grid, bbox, pixels))
+        if contributions.cell.size == 0:
+            continue
         cells, local = _compact(contributions.cell)
         contributions = Contributions._make((local, *contributions[1:]))
         for p0 in range(0, n_period, _PERIOD_CHUNK):

@@ -138,10 +138,30 @@ def _flat_cell(
     return (row * grid.ncol + col).astype(np.int64)
 
 
+class GridPixels(NamedTuple):
+    """Pixel rectangles overlapping the grid, and their pixel index."""
+
+    rect: _Rectangles
+    pixel: NDArray[np.int64]
+
+
+def prepare_pixels(net: PackedNetwork, grid: GridSpec) -> GridPixels:
+    """
+    Select the pixels overlapping the grid by more than a sliver once, for
+    reuse by :func:`pixel_pieces` in every spatial chunk.
+    """
+    rect = _rectangles(net)
+    pixel = np.flatnonzero(_overlaps_grid(rect, grid)).astype(np.int64)
+    return GridPixels(
+        rect=_Rectangles._make(field[pixel] for field in rect), pixel=pixel
+    )
+
+
 def pixel_pieces(
     net: PackedNetwork,
     grid: GridSpec,
     bbox: tuple[float, float, float, float],
+    pixels: GridPixels | None = None,
 ) -> PixelPieces:
     """
     Intersect every 2-D pixel exactly with the target grid cells.
@@ -162,17 +182,21 @@ def pixel_pieces(
         ``(xmin, ymin, xmax, ymax)``. Only pieces with centre ``(x, y)``
         with ``xmin <= x < xmax`` and ``ymin <= y < ymax`` are emitted, so
         adjacent boxes partition the pieces without double counting.
+    pixels: GridPixels, optional
+        Result of :func:`prepare_pixels` for the same ``net`` and ``grid``,
+        to avoid selecting them for every chunk. Built if omitted.
 
     Returns
     -------
     PixelPieces
     """
     sections = net.sections
-    rect = _rectangles(net)
+    if pixels is None:
+        pixels = prepare_pixels(net, grid)
+    rect = pixels.rect
     bxmin, bymin, bxmax, bymax = bbox
     keep = (
-        _overlaps_grid(rect, grid)
-        & (rect.x1 >= bxmin)
+        (rect.x1 >= bxmin)
         & (rect.x0 <= bxmax)
         & (rect.y1 >= bymin)
         & (rect.y0 <= bymax)
@@ -215,8 +239,9 @@ def pixel_pieces(
         & (yc >= bymin)
         & (yc < bymax)
     )
-    source = pixel[owner[valid]]
-    section = rect.section[source]
+    selected = pixel[owner[valid]]
+    source = pixels.pixel[selected]
+    section = rect.section[selected]
     zp = sections.pixel_zp[source].astype(np.float64)
     return PixelPieces(
         cell=_flat_cell(i[valid], j[valid], grid),
@@ -294,6 +319,8 @@ def _lerp(
 #: Maximum number of entries of a (sections x populated cells) distance block
 #: in the nearest-cell fallback; bounds its memory to ~8 MB.
 _DISTANCE_BLOCK = 1_000_000
+#: Maximum number of entries of a (periods x centerline samples) block.
+_SAMPLE_BLOCK = 1 << 22
 
 
 def centerline_forcing_2d(
@@ -396,15 +423,6 @@ def centerline_forcing_2d(
         sample_s,
         np.full(sample_s.size, SIDE_DOWNSTREAM, dtype=np.int64),
     )
-    cond = sample_h / _lerp(forcing.resistance, lower, upper, t)
-    # Samples are sorted by cell: sum per cell for all periods at once.
-    cond_sum = np.add.reduceat(cond, start, axis=1)
-    stage_sum = np.add.reduceat(
-        cond * _lerp(forcing.stage, lower, upper, t), start, axis=1
-    )
-    factor_sum = np.add.reduceat(
-        cond * _lerp(forcing.factor, lower, upper, t), start, axis=1
-    )
     length_sum = np.add.reduceat(sample_h, start)
 
     # Section centerline locations, grouped by segment once.
@@ -434,9 +452,22 @@ def centerline_forcing_2d(
             ) ** 2
             chosen[m] = np.argmin(distance2, axis=1)
 
-    stage[:, by_segment] = stage_sum[:, chosen] / cond_sum[:, chosen]
-    factor[:, by_segment] = factor_sum[:, chosen] / cond_sum[:, chosen]
-    resistance[:, by_segment] = length_sum[chosen] / cond_sum[:, chosen]
+    # Samples are sorted by cell: sum per cell, in blocks of periods to
+    # bound the memory of the (period, sample) temporaries.
+    period_block = max(1, _SAMPLE_BLOCK // max(sample_h.size, 1))
+    for p0 in range(0, n_period, period_block):
+        periods = slice(p0, min(p0 + period_block, n_period))
+        cond = sample_h / _lerp(forcing.resistance[periods], lower, upper, t)
+        cond_sum = np.add.reduceat(cond, start, axis=1)[:, chosen]
+        stage_sum = np.add.reduceat(
+            cond * _lerp(forcing.stage[periods], lower, upper, t), start, axis=1
+        )[:, chosen]
+        factor_sum = np.add.reduceat(
+            cond * _lerp(forcing.factor[periods], lower, upper, t), start, axis=1
+        )[:, chosen]
+        stage[periods, by_segment] = stage_sum / cond_sum
+        factor[periods, by_segment] = factor_sum / cond_sum
+        resistance[periods, by_segment] = length_sum[chosen] / cond_sum
 
     return RowForcing(
         base=np.zeros((n_period, nsection)),

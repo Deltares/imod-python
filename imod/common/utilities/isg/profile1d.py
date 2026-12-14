@@ -241,11 +241,62 @@ def _window(grid: GridSpec, n: int, bbox: tuple[float, float, float, float]) -> 
     )
 
 
-def _candidate_blocks(
-    edges: _Edges,
-    wmax: NDArray[np.float64],
+class FootprintGeometry(NamedTuple):
+    """
+    Static 1-D footprint geometry of a network on a grid, independent of the
+    spatial chunk; see :func:`prepare_1d_footprint`.
+    """
+
+    edges: _Edges
+    profiles: _Profiles
+    n: int  # samples per cell along each axis
+    h: float  # sample spacing
+    # Conservative sample index range of every edge's reach box (one extra
+    # sample on each side), ``i`` eastwards and ``j`` southwards.
+    ilo: NDArray[np.float64]
+    ihi: NDArray[np.float64]
+    jlo: NDArray[np.float64]
+    jhi: NDArray[np.float64]
+
+
+def prepare_1d_footprint(
+    net: PackedNetwork,
     grid: GridSpec,
-    h: float,
+    resolution: float,
+    edges: _Edges | None = None,
+    profiles: _Profiles | None = None,
+) -> FootprintGeometry:
+    """
+    Build the chunk-independent footprint geometry once per network, for
+    reuse by :func:`sample_1d_footprint` in every spatial chunk.
+    """
+    if edges is None:
+        edges = _build_edges(net)
+    if profiles is None:
+        profiles = _build_profiles(net)
+    n = _samples_per_cell(grid.cellsize, resolution)
+    h = grid.cellsize / n
+    reach = profiles.wmax[edges.seg]
+    x1 = edges.x0 + edges.dx
+    y1 = edges.y0 + edges.dy
+    xlo = np.minimum(edges.x0, x1) - reach
+    xhi = np.maximum(edges.x0, x1) + reach
+    ylo = np.minimum(edges.y0, y1) - reach
+    yhi = np.maximum(edges.y0, y1) + reach
+    return FootprintGeometry(
+        edges=edges,
+        profiles=profiles,
+        n=n,
+        h=h,
+        ilo=np.floor((xlo - grid.xmin) / h - 0.5) - 1,
+        ihi=np.ceil((xhi - grid.xmin) / h - 0.5) + 1,
+        jlo=np.floor((grid.ymax - yhi) / h - 0.5) - 1,
+        jhi=np.ceil((grid.ymax - ylo) / h - 0.5) + 1,
+    )
+
+
+def _candidate_blocks(
+    geometry: FootprintGeometry,
     window: _Window,
 ) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]:
     """
@@ -254,44 +305,41 @@ def _candidate_blocks(
     Returns ``(block_i0, block_j0, e_ptr, e_idx)``: each block's first sample
     index and the CSR candidate edges per block, sorted by segment.
     """
+    edges = geometry.edges
     empty = np.zeros(0, dtype=np.int64)
     nbi = -(-(window.i1 - window.i0) // _BLOCK)
     nbj = -(-(window.j1 - window.j0) // _BLOCK)
     if nbi == 0 or nbj == 0 or edges.seg.size == 0:
         return empty, empty, np.zeros(1, dtype=np.int64), empty
 
-    reach = wmax[edges.seg]
-    x1 = edges.x0 + edges.dx
-    y1 = edges.y0 + edges.dy
-    xlo = np.minimum(edges.x0, x1) - reach
-    xhi = np.maximum(edges.x0, x1) + reach
-    ylo = np.minimum(edges.y0, y1) - reach
-    yhi = np.maximum(edges.y0, y1) + reach
-    # Conservative sample index ranges (one extra sample on each side).
-    ilo = np.floor((xlo - grid.xmin) / h - 0.5) - 1
-    ihi = np.ceil((xhi - grid.xmin) / h - 0.5) + 1
-    jlo = np.floor((grid.ymax - yhi) / h - 0.5) - 1
-    jhi = np.ceil((grid.ymax - ylo) / h - 0.5) + 1
+    ilo, ihi = geometry.ilo, geometry.ihi
+    jlo, jhi = geometry.jlo, geometry.jhi
+    inside = (ihi >= window.i0) & (ilo < window.i1)
+    inside &= (jhi >= window.j0) & (jlo < window.j1)
+    candidate = np.flatnonzero(inside)
+    if candidate.size == 0:
+        return empty, empty, np.zeros(1, dtype=np.int64), empty
+    ilo, ihi = ilo[candidate], ihi[candidate]
+    jlo, jhi = jlo[candidate], jhi[candidate]
     bilo = np.clip((ilo - window.i0) // _BLOCK, 0, nbi - 1).astype(np.int64)
     bihi = np.clip((ihi - window.i0) // _BLOCK, -1, nbi - 1).astype(np.int64)
     bjlo = np.clip((jlo - window.j0) // _BLOCK, 0, nbj - 1).astype(np.int64)
     bjhi = np.clip((jhi - window.j0) // _BLOCK, -1, nbj - 1).astype(np.int64)
-    inside = (ihi >= window.i0) & (ilo < window.i1)
-    inside &= (jhi >= window.j0) & (jlo < window.j1)
-    ni = np.where(inside, np.maximum(bihi - bilo + 1, 0), 0)
-    nj = np.where(inside, np.maximum(bjhi - bjlo + 1, 0), 0)
+    ni = np.maximum(bihi - bilo + 1, 0)
+    nj = np.maximum(bjhi - bjlo + 1, 0)
     count = ni * nj
     total = int(count.sum())
     if total == 0:
         return empty, empty, np.zeros(1, dtype=np.int64), empty
 
-    edge = np.repeat(np.arange(edges.seg.size, dtype=np.int64), count)
+    owner = np.repeat(np.arange(candidate.size, dtype=np.int64), count)
     local = np.arange(total, dtype=np.int64) - np.repeat(
         np.cumsum(count) - count, count
     )
-    bi = bilo[edge] + local % ni[edge]
-    bj = bjlo[edge] + local // ni[edge]
+    bi = bilo[owner] + local % ni[owner]
+    bj = bjlo[owner] + local // ni[owner]
     block = bj * nbi + bi
+    edge = candidate[owner].astype(np.int64)
     order = np.lexsort((edges.seg[edge], block))
     block = block[order]
     e_idx = edge[order]
@@ -479,6 +527,7 @@ def sample_1d_footprint(
     grid: GridSpec,
     resolution: float,
     bbox: tuple[float, float, float, float],
+    geometry: FootprintGeometry | None = None,
 ) -> Samples:
     """
     Sample the 1-D profile footprint of every segment on the target grid.
@@ -497,6 +546,10 @@ def sample_1d_footprint(
         ``(xmin, ymin, xmax, ymax)``. Only samples at positions ``(x, y)``
         with ``xmin <= x < xmax`` and ``ymin <= y < ymax`` are emitted, so
         adjacent boxes partition the samples without double counting.
+    geometry: FootprintGeometry, optional
+        Result of :func:`prepare_1d_footprint` for the same ``net``, ``grid``
+        and ``resolution``, to avoid rebuilding it for every chunk. Built if
+        omitted.
 
     Returns
     -------
@@ -505,14 +558,14 @@ def sample_1d_footprint(
         the grid; the cell index convention is described in
         :class:`Samples`.
     """
-    edges = _build_edges(net)
-    profiles = _build_profiles(net)
-    n = _samples_per_cell(grid.cellsize, resolution)
-    h = grid.cellsize / n
+    if geometry is None:
+        geometry = prepare_1d_footprint(net, grid, resolution)
+    edges = geometry.edges
+    profiles = geometry.profiles
+    n = geometry.n
+    h = geometry.h
     window = _window(grid, n, bbox)
-    block_i0, block_j0, e_ptr, e_idx = _candidate_blocks(
-        edges, profiles.wmax, grid, h, window
-    )
+    block_i0, block_j0, e_ptr, e_idx = _candidate_blocks(geometry, window)
     nblock = block_i0.size
     if nblock == 0:
         return _empty_samples()
@@ -795,37 +848,50 @@ def wall_contributions(
     return sums
 
 
-def wall_sums_compact(
+class WallPieces(NamedTuple):
+    """
+    Static wall overlaps of a network on a grid, see :func:`prepare_walls`.
+    """
+
+    cells: NDArray[np.int64]  # (ncell,) sorted unique flat cell indices
+    cell: NDArray[np.int64]  # (noverlap,) index into ``cells``
+    length: NDArray[np.float64]  # (noverlap,) overlap length
+    low: NDArray[np.float64]  # (noverlap,) wall foot above section minimum
+    height: NDArray[np.float64]  # (noverlap,) wall height
+    lower: NDArray[np.int64]  # (noverlap,) station weights at the midpoint
+    upper: NDArray[np.int64]
+    t: NDArray[np.float64]
+
+
+def prepare_walls(
     net: PackedNetwork,
     forcing: Forcing,
     grid: GridSpec,
     bbox: tuple[float, float, float, float] | None = None,
-) -> tuple[NDArray[np.int64], PartialSums]:
+    edges: _Edges | None = None,
+    profiles: _Profiles | None = None,
+) -> WallPieces:
     """
-    As :func:`wall_contributions`, but only for the cells with a wall piece.
+    Find the wall overlaps of :func:`wall_contributions` and their station
+    weights once; they do not depend on the period.
 
-    Returns
-    -------
-    cells: np.ndarray
-        Sorted unique flat cell indices, shape ``(n,)``.
-    sums: PartialSums
-        Sums for these ``n`` cells, in the order of ``cells``.
+    Only the chainage stations of ``forcing`` are used, so any period slice
+    of the same forcing gives the same result. ``edges`` and ``profiles``
+    may be passed to reuse them.
     """
-    n_period = forcing.stage.shape[0]
-    no_cells = np.zeros(0, dtype=np.int64)
-    empty = PartialSums(
-        cond=np.zeros((n_period, 0)),
-        stage_w=np.zeros((n_period, 0)),
-        factor_w=np.zeros((n_period, 0)),
-        bottom=np.zeros(0),
-        fallback_bottom=np.zeros(0),
+    no_int = np.zeros(0, dtype=np.int64)
+    no_float = np.zeros(0, dtype=np.float64)
+    empty = WallPieces(
+        no_int, no_int, no_float, no_float, no_float, no_int, no_int, no_float
     )
-    profiles = _build_profiles(net)
+    if profiles is None:
+        profiles = _build_profiles(net)
     walls = _build_walls(net, profiles)
-    edges = _build_edges(net)
+    if edges is None:
+        edges = _build_edges(net)
     edges = _Edges._make(field[walls.has_wall[edges.seg]] for field in edges)
     if edges.seg.size == 0:
-        return no_cells, empty
+        return empty
 
     edge, t0, t1 = _split_centerline(edges, grid)
     tm = 0.5 * (t0 + t1)
@@ -858,9 +924,33 @@ def wall_sums_compact(
         walls.ptr,
     )
     if piece.size == 0:
-        return no_cells, empty
+        return empty
     cells, cell = np.unique((row * grid.ncol + col)[piece], return_inverse=True)
-    n_cell = cells.size
+    low = walls.low[wall]
+    lower, upper, t = station_weights(
+        forcing,
+        piece_seg[piece],
+        0.5 * (lo + hi),
+        np.full(piece.size, SIDE_DOWNSTREAM, dtype=np.int64),
+    )
+    return WallPieces(
+        cells=cells.astype(np.int64),
+        cell=cell.reshape(-1).astype(np.int64),
+        length=hi - lo,
+        low=low,
+        height=walls.high[wall] - low,
+        lower=lower,
+        upper=upper,
+        t=t,
+    )
+
+
+def wall_sums(pieces: WallPieces, forcing: Forcing) -> PartialSums:
+    """
+    Wall sums for the cells ``pieces.cells`` and the periods of ``forcing``.
+    """
+    n_period = forcing.stage.shape[0]
+    n_cell = pieces.cells.size
     sums = PartialSums(
         cond=np.zeros((n_period, n_cell)),
         stage_w=np.zeros((n_period, n_cell)),
@@ -868,17 +958,15 @@ def wall_sums_compact(
         bottom=np.full(n_cell, np.inf),
         fallback_bottom=np.full(n_cell, np.inf),
     )
-    length = hi - lo
-    low = walls.low[wall]
-    height = walls.high[wall] - low
-    lower, upper, t = station_weights(
-        forcing,
-        piece_seg[piece],
-        0.5 * (lo + hi),
-        np.full(piece.size, SIDE_DOWNSTREAM, dtype=np.int64),
-    )
+    if n_cell == 0:
+        return sums
+    cell = pieces.cell
+    lower = pieces.lower
+    upper = pieces.upper
+    t = pieces.t
     w0 = 1.0 - t
-    foot = np.full(piece.size, np.inf)
+    low = pieces.low
+    foot = np.full(cell.size, np.inf)
     # One pass per period keeps memory proportional to the number of overlaps.
     for p in range(n_period):
         stage = w0 * forcing.stage[p, lower] + t * forcing.stage[p, upper]
@@ -887,11 +975,31 @@ def wall_sums_compact(
             w0 * forcing.resistance[p, lower] + t * forcing.resistance[p, upper]
         )
         factor = w0 * forcing.factor[p, lower] + t * forcing.factor[p, upper]
-        wet_height = np.clip(stage - btml - low, 0.0, height)
-        cond = length * wet_height / resistance
+        wet_height = np.clip(stage - btml - low, 0.0, pieces.height)
+        cond = pieces.length * wet_height / resistance
         sums.cond[p] = np.bincount(cell, cond, n_cell)
         sums.stage_w[p] = np.bincount(cell, cond * stage, n_cell)
         sums.factor_w[p] = np.bincount(cell, cond * factor, n_cell)
         foot = np.where(wet_height > 0.0, np.minimum(foot, btml + low), foot)
     np.minimum.at(sums.fallback_bottom, cell, foot)
-    return cells.astype(np.int64), sums
+    return sums
+
+
+def wall_sums_compact(
+    net: PackedNetwork,
+    forcing: Forcing,
+    grid: GridSpec,
+    bbox: tuple[float, float, float, float] | None = None,
+) -> tuple[NDArray[np.int64], PartialSums]:
+    """
+    As :func:`wall_contributions`, but only for the cells with a wall piece.
+
+    Returns
+    -------
+    cells: np.ndarray
+        Sorted unique flat cell indices, shape ``(n,)``.
+    sums: PartialSums
+        Sums for these ``n`` cells, in the order of ``cells``.
+    """
+    pieces = prepare_walls(net, forcing, grid, bbox)
+    return pieces.cells, wall_sums(pieces, forcing)
