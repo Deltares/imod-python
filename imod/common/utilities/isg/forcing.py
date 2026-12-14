@@ -90,6 +90,9 @@ class Forcing(NamedTuple):
     (``side=0``) and a downstream (``side=1``) station, preserving the stage
     discontinuity there. Bottom, resistance and factor at a structure are
     interpolated from calculation points and are identical on both stations.
+    A calculation point at a structure's chainage gives no station of its
+    own: the structure's stations take its bottom, resistance and factor
+    (the interpolation at its chainage) and replace its stage.
 
     Parameters
     ----------
@@ -215,6 +218,13 @@ def build_forcing(net: PackedNetwork, edges: NDArray[np.datetime64]) -> Forcing:
     station_factor: list[NDArray[np.float64]] = []
     seg_offsets = np.zeros(nseg + 1, dtype=np.int64)
 
+    # CSR of calculation points and structures per segment, calculation
+    # points sorted by chainage within their segment.
+    cp_sorted = np.lexsort((cp.chainage, cp.segment))
+    cp_ptr = np.searchsorted(cp.segment[cp_sorted], np.arange(nseg + 1))
+    st_sorted = np.argsort(st.segment, kind="stable")
+    st_ptr = np.searchsorted(st.segment[st_sorted], np.arange(nseg + 1))
+
     count = 0
     for segment in range(nseg):
         rows: list[
@@ -227,8 +237,13 @@ def build_forcing(net: PackedNetwork, edges: NDArray[np.datetime64]) -> Forcing:
                 NDArray[np.float64],
             ]
         ] = []
-        cp_idx = np.flatnonzero(cp.segment == segment)
-        for i in cp_idx:
+        cp_order = cp_sorted[cp_ptr[segment] : cp_ptr[segment + 1]]
+        struct_idx = st_sorted[st_ptr[segment] : st_ptr[segment + 1]]
+        # A structure at a calculation point's chainage replaces that
+        # point's stage by its upstream/downstream stages; the structure
+        # stations carry the point's other properties.
+        at_structure = np.isin(cp.chainage[cp_order], st.chainage[struct_idx])
+        for i in cp_order[~at_structure]:
             rows.append(
                 (
                     float(cp.chainage[i]),
@@ -240,14 +255,12 @@ def build_forcing(net: PackedNetwork, edges: NDArray[np.datetime64]) -> Forcing:
                 )
             )
 
-        struct_idx = np.flatnonzero(st.segment == segment)
-        if struct_idx.size > 0 and cp_idx.size == 0:
+        if struct_idx.size > 0 and cp_order.size == 0:
             raise ValueError(
                 f"Structure on segment {segment} has no calculation points "
                 "to interpolate bottom, resistance and infiltration factor "
                 "from."
             )
-        cp_order = cp_idx[np.argsort(cp.chainage[cp_idx], kind="stable")]
         cp_distance = cp.chainage[cp_order]
         if struct_idx.size > 0:
             # Vectorized over every structure on this segment and every

@@ -549,33 +549,32 @@ def _validate_chainage_uniqueness(
     isg: "ISG[Any]", calc_points: CalcPointSeries, structures: StructureSeries
 ) -> None:
     """
-    Reject a structure sharing its chainage with another structure, or with
-    a calculation point, on the same segment.
+    Reject two structures, or two calculation points, sharing a chainage on
+    the same segment.
 
-    :func:`~imod.common.utilities.isg.forcing.interpolate_forcing` resolves a
-    structure's duplicated upstream/downstream stage stations by
-    deduplicating on chainage per segment; that scheme silently mis-assigns
-    stage if more than one structure (or a structure and a calculation
-    point) ever shared an exact chainage, so the precondition is enforced
-    here instead of left undocumented.
+    Forcing stations at equal chainage are interpreted as the upstream and
+    downstream stations of a structure (see
+    :func:`~imod.common.utilities.isg.forcing.build_forcing`), so a second
+    structure or calculation point at the same chainage would silently be
+    treated as a stage step. A structure may share its chainage with a
+    calculation point.
     """
     source = _source(isg)
-    nseg = len(isg)
-    for segment in range(nseg):
-        struct_chainage = structures.chainage[structures.segment == segment]
-        if struct_chainage.size == 0:
-            continue
-        sorted_struct = np.sort(struct_chainage)
-        if sorted_struct.size > 1 and np.any(np.diff(sorted_struct) == 0.0):
+    for kind, segment_of, chainage in (
+        ("structure", structures.segment, structures.chainage),
+        ("calculation point", calc_points.segment, calc_points.chainage),
+    ):
+        order = np.lexsort((chainage, segment_of))
+        seg_sorted = segment_of[order]
+        s_sorted = chainage[order]
+        duplicate = (seg_sorted[1:] == seg_sorted[:-1]) & (
+            s_sorted[1:] == s_sorted[:-1]
+        )
+        if duplicate.any():
+            segment = int(seg_sorted[1:][duplicate][0])
             raise ValueError(
-                f"{source}: {_segment_label(isg, segment)} has more than "
-                "one structure at the same chainage."
-            )
-        calc_chainage = calc_points.chainage[calc_points.segment == segment]
-        if np.any(np.isin(struct_chainage, calc_chainage)):
-            raise ValueError(
-                f"{source}: {_segment_label(isg, segment)} has a structure "
-                "at the same chainage as a calculation point."
+                f"{source}: {_segment_label(isg, segment)} has more than one "
+                f"{kind} at chainage {float(s_sorted[1:][duplicate][0])}."
             )
 
 
@@ -589,11 +588,12 @@ def pack_network(isg: "ISG[Any]") -> PackedNetwork:
     values must be finite, resistance must be strictly positive and the
     infiltration factor must lie in ``[0, 1]``. A network mixing 1-D and 2-D
     cross-section profiles, or malformed segment geometry (fewer than two
-    vertices, non-finite coordinates, or zero length), is rejected. A
-    structure sharing its chainage with another structure, or with a
-    calculation point, on the same segment is rejected, since forcing
-    interpolation (see :mod:`imod.common.utilities.isg.forcing`) relies on a
-    structure's chainage being unique on its segment.
+    vertices, non-finite coordinates, or zero length), is rejected. Two
+    structures, or two calculation points, at the same chainage on the same
+    segment are rejected, since forcing interpolation (see
+    :mod:`imod.common.utilities.isg.forcing`) treats stations at equal
+    chainage as a structure's stage step. A structure may share its chainage
+    with a calculation point.
 
     Parameters
     ----------

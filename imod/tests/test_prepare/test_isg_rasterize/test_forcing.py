@@ -115,6 +115,45 @@ def test_structure_stage_discontinuity(
     np.testing.assert_allclose(after_stage[:, 0], [6.5, 7.0])
 
 
+def test_structure_at_calc_point_chainage() -> None:
+    # Calculation points at 0, 50 and 100 and a weir at 50: at the weir the
+    # stage comes from its upstream/downstream stages, the other properties
+    # from the calculation point at 50.
+    model = make_single_segment_isg(
+        nclc=3,
+        calc_dist=(0.0, 50.0, 100.0),
+        calc_cname=("CP 1", "CP 2", "CP 3"),
+        calc_n=(1, 1, 1),
+        calc_iref=(1, 2, 3),
+        idate=(20200101, 20200101, 20200101),
+        wlvl=(10.0, 20.0, 10.0),
+        btml=(8.0, 7.0, 8.0),
+        resis=(1.0, 3.0, 1.0),
+        inff=(0.5, 0.8, 0.5),
+        nstw=1,
+        istw=1,
+        ist1_n=(1,),
+        ist1_iref=(1,),
+        ist1_dist=(50.0,),
+        ist1_cname=("Weir 1",),
+        ist2_idate=(20200101,),
+        ist2_wlvl_up=(12.0,),
+        ist2_wlvl_dwn=(6.0,),
+    )
+    forcing = build_forcing(pack_network(model), _dt("2020-01-01", "2020-02-01"))
+    np.testing.assert_allclose(forcing.chainage, [0.0, 50.0, 50.0, 100.0])
+
+    chainage = np.array([25.0, 50.0, 50.0, 75.0])
+    side = np.array([0, 0, 1, 1])
+    stage, bottom, resistance, factor = interpolate_forcing(
+        forcing, np.zeros(4, dtype=np.int64), chainage, side
+    )
+    np.testing.assert_allclose(stage[0], [11.0, 12.0, 6.0, 8.0])
+    np.testing.assert_allclose(bottom[0], [7.5, 7.0, 7.0, 7.5])
+    np.testing.assert_allclose(resistance[0], [2.0, 3.0, 3.0, 2.0])
+    np.testing.assert_allclose(factor[0], [0.65, 0.8, 0.8, 0.65])
+
+
 def test_side_only_matters_at_structure_chainage() -> None:
     # Two weirs at chainage 30 and 70; stage 10 at both calc points.
     model = make_single_segment_isg(

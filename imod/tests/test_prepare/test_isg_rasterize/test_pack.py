@@ -99,9 +99,8 @@ def test_missing_calc_points_raises() -> None:
 
 
 def test_duplicate_structure_chainage_raises() -> None:
-    # Two structures at the same chainage (50.0) on the same segment would
-    # make interpolate_forcing's chainage deduplication silently pick only
-    # one of them; pack_network must reject this instead.
+    # Two structures at the same chainage (50.0) on the same segment cannot
+    # both define the stage step there; pack_network must reject this.
     model = make_single_segment_isg(
         nstw=2,
         istw=1,
@@ -117,9 +116,8 @@ def test_duplicate_structure_chainage_raises() -> None:
         pack_network(model)
 
 
-def test_structure_at_calc_point_chainage_raises() -> None:
-    # A structure at the same chainage as a calculation point (0.0) is
-    # equally ambiguous for forcing interpolation.
+def test_structure_at_calc_point_chainage_ok() -> None:
+    # A structure may share its chainage with a calculation point (0.0).
     model = make_single_segment_isg(
         nstw=1,
         istw=1,
@@ -131,7 +129,18 @@ def test_structure_at_calc_point_chainage_raises() -> None:
         ist2_wlvl_up=(4.0, 4.5),
         ist2_wlvl_dwn=(3.0, 3.5),
     )
-    with pytest.raises(ValueError, match="same chainage as a calculation point"):
+    packed = pack_network(model)
+    np.testing.assert_allclose(packed.structures.chainage, [0.0])
+    np.testing.assert_allclose(packed.calc_points.chainage, [0.0, 100.0])
+
+
+def test_duplicate_calc_point_chainage_raises() -> None:
+    # Two calculation points at the same chainage would silently be treated
+    # as a structure's stage step.
+    model = make_single_segment_isg(calc_dist=(40.0, 40.0), label="Brook")
+    with pytest.raises(
+        ValueError, match=r"segment 0 \('Brook'\) has more than one calculation"
+    ):
         pack_network(model)
 
 
