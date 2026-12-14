@@ -213,6 +213,11 @@ def rasterize_isg(
       by ``|Zp|`` for sections with a reference height).
 
     A sample or pixel is wet if its bottom is strictly below the water level.
+    The output stage and infiltration factor are conductance-weighted means
+    over all wet contributions in a cell. The bottom elevation is the lowest
+    wet bottom over all periods; a cell that is only wet through vertical
+    walls takes the lowest wet wall foot instead. A weighted stage below the
+    bottom elevation is clipped up to the bottom elevation.
 
     Parameters
     ----------
@@ -224,7 +229,8 @@ def rasterize_isg(
         Two-dimensional template with ``x`` and ``y`` cell-centre
         coordinates, in the same coordinate reference system as the ISG; its
         values are not used. Coordinates must be finite, monotonic and
-        regularly spaced, ascending or descending, with square cells. All
+        regularly spaced, ascending or descending, with square cells and at
+        least two rows and two columns (to determine the cell size). All
         coordinates (e.g. ``dx`` and ``dy``) and the dimension order are
         preserved in the output.
     times: sequence of datetime
@@ -264,6 +270,30 @@ def rasterize_isg(
         calculation points, invalid forcing values, or mixed 1-D and 2-D
         cross-sections), or if a 2-D cross-section on the grid has no
         segment centerline on the grid to take its forcing from.
+
+    Notes
+    -----
+    The result is numerically close to, but deliberately not identical with,
+    iMOD5's ``ISGGRID``:
+
+    * 1-D conductance is distributed by footprint sampling rather than
+      iMOD5's centerline-and-brush distribution. The analytic wall
+      contribution is assigned to the cell holding the centerline.
+    * Cells may become dry; no minimum water depth is enforced.
+    * The bottom elevation is the lowest elevation wet in any requested
+      period, rather than iMOD5's period-specific conductance-weighted
+      bottom. Overlapping 2-D pixels and 1-D segments all contribute
+      conductance; the lowest wet elevation determines the bottom instead of
+      averaging overlapping bottoms.
+    * Time averaging integrates the piecewise-constant series over half-open
+      periods; iMOD5's ``IAVERAGE=1`` also includes the record at the end
+      date.
+    * The target grid extent is explicit: geometry outside the grid is
+      clipped, not assigned to the edge cells.
+
+    In representative comparisons with iMOD5 on 25 m grids, the total
+    conductance was 0.3-3.8% lower for a 1-D network and 0.08-0.7% lower for
+    a 2-D network.
 
     Examples
     --------

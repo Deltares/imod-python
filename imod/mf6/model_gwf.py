@@ -233,8 +233,11 @@ class GroundwaterFlowModel(Modflow6Model):
         and Drainage package per system, see
         :meth:`imod.mf6.River.from_imod5_isg`, stored under the keys
         ``f"{system}riv"`` and ``f"{system}drn"``, e.g. "isg-1riv". The
-        allocation and distributing options for rivers are used. SFR systems
-        ("sfr" keys) are not converted and are skipped with a warning.
+        allocation and distributing options for rivers are used. Every
+        contiguous interval in which one ISG entry of a system is active is
+        rasterized separately, so the cost grows with the number of such
+        intervals. SFR systems ("sfr" keys) are not converted and are skipped
+        with a warning.
 
         Parameters
         ----------
@@ -251,11 +254,13 @@ class GroundwaterFlowModel(Modflow6Model):
                 * Times of wells with associated timeseries are resampled to these times
                 * Start- and end times in the list are used to repeat the stresses
                   of periodic data (e.g. river stages in iMOD5 for "summer", "winter")
-                * Period edges for rasterizing ISG river systems. If the time
-                  discretization of the simulation contains additional times,
-                  the rasterized ISG values remain stepwise constant within
-                  these periods. Include such times in ``times`` to average
-                  ISG values over the shorter periods.
+                * Period edges for rasterizing ISG river systems: ISG values
+                  are averaged over every period between consecutive times.
+                  If the time discretization of the simulation contains
+                  additional times (e.g. from other packages), the rasterized
+                  ISG values remain stepwise constant within these periods.
+                  Include such times in ``times`` to average ISG values over
+                  the shorter periods.
 
         allocation_options: SimulationAllocationOptions
             object containing the allocation options per package type.

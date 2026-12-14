@@ -1839,6 +1839,16 @@ class Modflow6Simulation(collections.UserDict[str, Any], ISimulation):
         automatically under the "ims" key, but these can be overrided by the
         user after importing.
 
+        ISG river systems ("isg" and "isg-N" keys) are converted to a River
+        and Drainage package per system, see
+        :meth:`imod.mf6.River.from_imod5_isg`, stored under the keys
+        ``f"{system}riv"`` and ``f"{system}drn"``, e.g. "isg-1riv". The
+        allocation and distributing options for rivers are used. Every
+        contiguous interval in which one ISG entry of a system is active is
+        rasterized separately, so the cost grows with the number of such
+        intervals. SFR systems ("sfr" keys) are not converted and are skipped
+        with a warning.
+
         Parameters
         ----------
         imod5_data: dict[str, dict[str, GridDataArray]]
@@ -1856,6 +1866,13 @@ class Modflow6Simulation(collections.UserDict[str, Any], ISimulation):
                   of periodic data (e.g. river stages in iMOD5 for "summer", "winter")
                 * The simulation is discretized to these times, using
                   :meth:`imod.mf6.Modflow6Simulation.create_time_discretization`
+                * Period edges for rasterizing ISG river systems: ISG values
+                  are averaged over every period between consecutive times.
+                  If the time discretization of the simulation contains
+                  additional times (e.g. from other packages), the rasterized
+                  ISG values remain stepwise constant within these periods.
+                  Include such times in ``times`` to average ISG values over
+                  the shorter periods.
 
         allocation_options: SimulationAllocationOptions, optional
             object containing the allocation options per package type. If you

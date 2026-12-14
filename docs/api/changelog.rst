@@ -21,8 +21,9 @@ The format is based on `Keep a Changelog`_, and this project adheres to
 - :func:`imod.prepare.rasterize_isg` to rasterize the wetted river
   cross-sections of an ISG network onto a structured grid, per time period,
   as conductance, stage, infiltration factor and bottom elevation. The
-  ``time`` coordinate of the output holds the start of each half-open
-  rasterization period, averaged (weighted by duration) over ``times``.
+  forcing is averaged over each half-open period between consecutive
+  ``times``, weighted by the duration of each record; the ``time``
+  coordinate of the output holds the period starts.
 - :meth:`imod.mf6.River.from_imod5_isg` to construct a River and Drainage
   package pair directly from an iMOD5 ISG river network, rasterizing onto
   the horizontal grid of the target discretization and splitting total
@@ -32,7 +33,12 @@ The format is based on `Keep a Changelog`_, and this project adheres to
   :meth:`imod.mf6.Modflow6Simulation.from_imod5_data` now convert projectfile
   ISG river systems ("isg" and numbered "isg-N" keys) into River/Drainage
   package pairs with :meth:`imod.mf6.River.from_imod5_isg`, instead of
-  leaving them unconverted. SFR routing networks ("sfr" keys) are not ISG
+  leaving them unconverted. This changes the behaviour of existing imports
+  with "isg" keys: they now add these packages, may take considerably longer
+  (every contiguous interval of an active ISG entry is rasterized), and may
+  raise an error for an invalid ISG network or activation. Remove the "isg"
+  keys from the projectfile data before importing to keep the previous
+  behaviour. SFR routing networks ("sfr" keys) are not ISG
   river packages and remain unconverted and skipped with a warning, as
   before.
 

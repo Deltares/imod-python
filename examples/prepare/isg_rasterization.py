@@ -87,10 +87,12 @@ riv_network = imod.isg.ISG[np.float32](
 )
 
 # %%
-# Two bent segments, each with two calculation points and a V-shaped 1-D
-# cross-section; segment 1 (infiltration factor 1.0, river only) feeds into
-# segment 2, whose infiltration factor drops from 0.5 to 0.0 (drainage only)
-# halfway along. Plot the network geometry:
+# Two straight segments, each with two calculation points and a V-shaped 1-D
+# cross-section; segment 1 (infiltration factor 1.0, river only) runs east
+# and feeds into segment 2, which runs north-east. The infiltration factor of
+# segment 2 decreases linearly from 0.5 at its start to 0.0 (drainage only)
+# at its second calculation point, 700 m along the segment, and stays 0.0
+# over its last few metres. Plot the network geometry:
 
 fig, ax = plt.subplots()
 riv_network.plot(ax=ax)
@@ -199,16 +201,12 @@ drn
 # Deliberate deviations from iMOD5
 # ---------------------------------
 #
-# This conversion is numerically close to, but not identical with, iMOD5's
-# ISGGRID: conductance is distributed by footprint sampling rather than
-# iMOD5's centerline-and-brush distribution (the analytic wall contribution
-# is assigned to the centerline cell); cells may become dry instead of
-# enforcing a minimum depth; the bottom is the lowest wet elevation across
-# requested periods rather than a period-specific conductance-weighted
-# value; and time averaging integrates a piecewise-constant series over
-# half-open periods, which differs from iMOD5's handling of its end-date
-# record. See the ISG rasterization design notes for the full list and the
-# representative comparisons against iMOD5.
+# This conversion is numerically close to, but deliberately not identical
+# with, iMOD5's ISGGRID: for example, 1-D conductance is distributed by
+# footprint sampling, cells may become dry instead of enforcing a minimum
+# depth, and the bottom is the lowest wet elevation across the requested
+# periods. See the Notes of :func:`imod.prepare.rasterize_isg` in the API
+# reference for the full list and representative comparisons with iMOD5.
 #
 # Note on ``times`` in simulation import
 # ----------------------------------------
