@@ -73,11 +73,12 @@ def from_isg(
     isg: Any,
     dis: StructuredDiscretization | VerticesDiscretization,
     distributing: DISTRIBUTING_OPTION = DISTRIBUTING,
+    allocation_option: ALLOCATION_OPTION = ALLOCATION,
     **kwargs: Any,
 ) -> tuple[Any, Any]:
     npf = make_npf(make_dis())
     return imod.mf6.River.from_imod5_isg(
-        isg, dis, npf, TIMES, ALLOCATION, distributing, **kwargs
+        isg, dis, npf, TIMES, allocation_option, distributing, **kwargs
     )
 
 
@@ -148,7 +149,8 @@ def test_intermediate_split_sums_to_total():
 
 def test_layer_positive_explicit():
     dis = make_dis()
-    isg = network(inff=1.0)
+    # Stage (15.0 - 15.5) and bottom (13.0) both lie in layer 1 (12 - 20).
+    isg = network(inff=1.0, wlvl=(15.0, 15.5, 15.0, 15.5), btml=(13.0,) * 4)
     riv, drn = from_isg(isg, dis, layer=1)
 
     assert drn is None
@@ -156,6 +158,43 @@ def test_layer_positive_explicit():
     # No distribution over layers: all conductance in the explicit layer.
     np.testing.assert_allclose(
         summed(riv, "conductance"), total_conductance(isg, dis), rtol=1e-12
+    )
+    assert (
+        (riv["stage"] >= riv["bottom_elevation"])
+        .where(riv["conductance"].notnull(), True)
+        .all()
+    )
+    idomain = dis["idomain"]
+    errors = riv._validate(
+        riv._write_schemata,
+        idomain=idomain,
+        bottom=dis["bottom"],
+        icelltype=xr.zeros_like(idomain),
+    )
+    assert not errors
+
+
+def test_drn_above_with_intermediate_factor():
+    # Allocation drainage above the stage (layer 1) combined with the
+    # infiltration drainage of the river layers (2 and 3).
+    dis = make_dis()
+    isg = network(inff=0.3)
+    riv, drn = from_isg(
+        isg, dis, allocation_option=ALLOCATION_OPTION.stage_to_riv_bot_drn_above
+    )
+
+    total = total_conductance(isg, dis)
+    riv_cond = summed(riv, "conductance")
+    drn_cond = summed(drn, "conductance")
+    np.testing.assert_allclose(riv_cond + drn_cond, total, rtol=1e-12)
+    assert set(riv["layer"].to_numpy()) == {2, 3}
+    assert set(drn["layer"].to_numpy()) == {1, 2, 3}
+    above = drn["conductance"].sel(layer=1).sum(("y", "x")).to_numpy()
+    assert (above > 0.0).all()
+    river_layers = drn["conductance"].sel(layer=[2, 3]).sum(("layer", "y", "x"))
+    np.testing.assert_allclose(riv_cond, 0.3 * (total - above), rtol=1e-6)
+    np.testing.assert_allclose(
+        river_layers.to_numpy(), 0.7 * (total - above), rtol=1e-6
     )
 
 
