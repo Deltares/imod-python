@@ -76,8 +76,41 @@ def _concat_packages(
     layers = np.unique(concatenated["layer"].to_numpy())
     concatenated = concatenated.reindex(time=time, layer=layers)
     other_vars = [name for name in datasets[0].data_vars if name not in time_vars]
-    merged = concatenated.merge(datasets[0][other_vars])
-    return type(present[0])._from_dataset(merged)
+    for name in other_vars:
+        concatenated[name] = _combine_static_variable(
+            [ds[name] for ds in datasets], layers
+        )
+    return type(present[0])._from_dataset(concatenated)
+
+
+def _combine_static_variable(
+    variables: Sequence[xr.DataArray], layers: np.ndarray
+) -> xr.DataArray:
+    """
+    Combine a variable without time dimension of the packages of consecutive
+    periods. Variables without layer dimension must be identical; variables
+    with layer dimension are combined over layers and must agree on shared
+    layers.
+    """
+    first = variables[0]
+    name = first.name
+    if "layer" not in first.dims:
+        if not all(first.identical(other) for other in variables[1:]):
+            raise ValueError(
+                f"Cannot concatenate packages: variable {name!r} without time "
+                "dimension differs between packages"
+            )
+        return first
+    combined = first.reindex(layer=layers)
+    for other in variables[1:]:
+        combined = combined.combine_first(other.reindex(layer=layers))
+    for other in variables:
+        if not combined.sel(layer=other["layer"]).equals(other):
+            raise ValueError(
+                f"Cannot concatenate packages: variable {name!r} without time "
+                "dimension differs between packages on shared layers"
+            )
+    return combined
 
 
 def isg_system_packages(
@@ -135,12 +168,18 @@ def isg_system_packages(
     Raises
     ------
     ValueError
-        If the lists of the system have unequal lengths, or the activation of
+        If ``times`` contains fewer than two times, the lists of the system
+        have unequal lengths, or the activation of
         entries is invalid or ambiguous (see
         :func:`imod.common.utilities.isg.activation.resolve_activation` and
         :func:`imod.common.utilities.isg.activation.active_intervals`).
     """
     _validate_system_data(system, system_data)
+    if len(times) < 2:
+        raise ValueError(
+            f"ISG system {system}: at least two times (a start and an end) are "
+            f"required to rasterize ISG data, got {len(times)}"
+        )
     sim_start = pd.Timestamp(times[0]).to_pydatetime()
     sim_end = pd.Timestamp(times[-1]).to_pydatetime()
     edges = np.array(times, dtype="datetime64[ns]")

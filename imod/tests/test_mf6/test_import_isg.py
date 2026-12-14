@@ -207,6 +207,66 @@ def test_bottom_min_over_active_only():
         )
 
 
+def test_repeat_alias_intervals_rasterized_separately(monkeypatch):
+    import imod.mf6.utilities.imod5_isg as imod5_isg_module
+
+    summer = make_single_segment_isg(wlvl=(10.0,) * 4)
+    winter = make_single_segment_isg(wlvl=(9.0,) * 4)
+    times = [
+        datetime(2020, 1, 1),
+        datetime(2020, 4, 1),
+        datetime(2020, 10, 1),
+        datetime(2021, 1, 1),
+        datetime(2021, 4, 1),
+    ]
+    rasterized_periods = []
+
+    def spy(isg: Any, template: Any, period_edges: list[datetime]) -> Any:
+        rasterized_periods.append(period_edges)
+        return rasterize_isg(isg, template, period_edges)
+
+    monkeypatch.setattr(imod5_isg_module, "rasterize_isg", spy)
+    dis = make_dis()
+    riv, drn = isg_system_packages(
+        "isg",
+        {
+            "isg": [summer, winter],
+            "time": [datetime(1899, 4, 1), datetime(1899, 10, 1)],
+            "layer": [3, 3],
+        },
+        times,
+        dis,
+        make_npf(dis),
+        ALLOCATION,
+        DISTRIBUTING,
+    )
+    # Winter, summer, winter (two periods): every interval rasterized once.
+    assert rasterized_periods == [times[0:2], times[1:3], times[2:5]]
+    for package in (riv, drn):
+        np.testing.assert_array_equal(package["time"].to_numpy(), edges(times[:-1]))
+        assert (package["conductance"].sum(("layer", "y", "x")) > 0).all()
+    stage = riv["stage"].sel(layer=3)
+    expected = [9.0, 10.0, 9.0, 9.0]
+    for i, value in enumerate(expected):
+        wet = stage.isel(time=i).notnull()
+        assert wet.any()
+        np.testing.assert_allclose(stage.isel(time=i).where(wet, drop=True), value)
+
+
+def test_too_few_times_raises():
+    dis = make_dis()
+    with pytest.raises(ValueError, match="isg-1.*at least two times"):
+        isg_system_packages(
+            "isg-1",
+            {"isg": [make_single_segment_isg()], "time": [None], "layer": [0]},
+            TIMES[:1],
+            dis,
+            make_npf(dis),
+            ALLOCATION,
+            DISTRIBUTING,
+        )
+
+
 def test_key_collision_raises():
     riv, drn = convert(
         {"isg": [make_single_segment_isg()], "time": [None], "layer": [0]}
@@ -257,7 +317,7 @@ def test_riv_and_sfr_handling_preserved(imod5_dataset, monkeypatch):
     )
 
     skipped = [message for message in messages if "skipping" in message]
-    assert skipped == ["ISG data is not converted, skipping: ['sfr']"]
+    assert skipped == ["SFR data is not converted, skipping: ['sfr']"]
     assert {"riv-1riv", "riv-1drn", "riv-2riv", "riv-2drn"} <= set(baseline.keys())
     assert set(model.keys()) == set(baseline.keys()) | {"isgriv", "isgdrn"}
     for key in baseline.keys():

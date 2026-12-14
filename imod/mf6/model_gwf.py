@@ -352,7 +352,7 @@ class GroundwaterFlowModel(Modflow6Model):
         if sfr_keys:
             imod.logging.logger.log(
                 loglevel=LogLevel.WARNING,
-                message=f"ISG data is not converted, skipping: {sfr_keys}",
+                message=f"SFR data is not converted, skipping: {sfr_keys}",
                 additional_depth=0,
             )
 
