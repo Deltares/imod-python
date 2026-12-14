@@ -14,6 +14,7 @@ Input/output
 
     ipf.read
     ipf.read_associated
+    ipf.read_ipf
     ipf.save
     ipf.write
     ipf.write_assoc

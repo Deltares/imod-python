@@ -17,6 +17,10 @@ Added
   geometry, cross-sections and plots.
 - :func:`imod.data.isg_tutorials` to load example ISG data from the iMOD5
   tutorials.
+- :func:`imod.formats.ipf.read_ipf` is now public. It reads a single IPF file
+  without its associated files, and also returns the index column and the
+  extension of the associated files. The old private name ``_read_ipf`` keeps
+  working as an alias.
 
 Fixed
 ~~~~~
