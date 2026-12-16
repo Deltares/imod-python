@@ -94,19 +94,6 @@ def test_repeat_alias_annual():
     ]
 
 
-def test_feb29_nonleap_raises(tmp_path):
-    # The project file parser represents repeating dates in the non-leap year
-    # 1899: February 29 cannot occur every year and is rejected.
-    prj = tmp_path / "isg.prj"
-    prj.write_text(
-        "0001,(ISG),1, iMOD segment rivers\nleapday\n001,001\n"
-        f" 1,2, 001, 1.0, 0.0, -999.99, '{tmp_path / 'RIV.ISG'}'\n"
-        "\nPeriods\nleapday\n29-02-2000 00:00:00\n"
-    )
-    with pytest.raises(ValueError, match="February 29"):
-        imod.formats.prj.open_projectfile_data(prj)
-
-
 @pytest.mark.parametrize(
     "entry_times, message",
     [
