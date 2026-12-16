@@ -7,8 +7,6 @@ sample, emits one *hit* with the sample's cell, forward-filled section, height
 above the section minimum and slope-corrected area. The result feeds
 :func:`imod.common.utilities.isg.aggregate.aggregate_periods`.
 
-Sampling rules (following the spike in ``spike_isg_wetted.py``):
-
 * The raster spacing is ``h = cellsize / ceil(cellsize / resolution)``, so
   that every cell holds ``n x n`` samples at sub-cell centres and no sample
   lies on a cell edge. The geometry is clipped to the grid: samples are only
@@ -132,6 +130,23 @@ class _Window(NamedTuple):
 
 
 def _build_edges(net: PackedNetwork) -> _Edges:
+    """
+    Split the segment centerlines into straight, non-degenerate edges.
+
+    ``first``/``last`` mark the edges at the flat segment ends. At an interior
+    vertex, the sign of the cross product of the two edge directions gives
+    the outer side of the bend, stored as ``side_end`` of the incoming and
+    ``side_start`` of the outgoing edge::
+
+                            ^ edge 1
+                           /
+                          /         cross(d0, d1) > 0: left turn,
+                         /          outer side on the right (+1)
+        o-------------->o
+        first   edge 0      outer side
+
+    A right turn gives -1 and a straight continuation or a segment end 0.
+    """
     geometry = net.geometry
     xy = geometry.xy
     nvertex = xy.shape[0]
@@ -172,6 +187,24 @@ def _build_edges(net: PackedNetwork) -> _Edges:
 
 
 def _build_profiles(net: PackedNetwork) -> _Profiles:
+    r"""
+    Sort the sections by ``(segment, chainage)`` and their profile points by
+    distance. Levels become heights ``rel`` above the section minimum. The
+    covered across-profile range ``[lo, hi]`` always includes the
+    centerline ``n = 0``::
+
+        rel
+         ^
+         |        o              o
+         |         \            /
+         |          o----------o
+         +--+-----+--------------+---> distance
+            0     d_0            d_last
+            lo = 0               hi = d_last
+
+    ``wmax`` is the largest half-width ``max(-lo, hi)`` of a segment's
+    sections.
+    """
     sections = net.sections
     if not isinstance(sections, Sections1D):
         raise ValueError("sample_1d_footprint requires 1-D cross-sections.")
@@ -214,6 +247,21 @@ def _build_profiles(net: PackedNetwork) -> _Profiles:
 
 
 def _samples_per_cell(cellsize: float, resolution: float) -> int:
+    """
+    Number of samples ``n`` per cell along each axis: the smallest ``n`` with
+    ``cellsize / n <= resolution``, tolerant to round-off. The samples sit at
+    sub-cell centres with spacing ``h = cellsize / n``, so none lies on a
+    cell edge; for ``n = 3``::
+
+        +-----------------------+
+        |   x       x       x   |
+        |                       |
+        |   x       x       x   |
+        |                       |
+        |   x       x       x   |
+        +-----------------------+
+        |h/2|<- h ->|
+    """
     ratio = cellsize / resolution
     nearest = round(ratio)
     if nearest >= 1 and abs(ratio - nearest) <= 1.0e-9 * ratio:
@@ -222,7 +270,26 @@ def _samples_per_cell(cellsize: float, resolution: float) -> int:
 
 
 def _window(grid: GridSpec, n: int, bbox: tuple[float, float, float, float]) -> _Window:
-    """Sample index window of the half-open ``bbox`` clipped to the grid."""
+    """
+    Sample index window of the half-open ``bbox`` clipped to the grid.
+
+    Sample ``(i, j)`` lies at ``x = xmin + (i + 0.5) h`` and
+    ``y = ymax - (j + 0.5) h``; the window ``[i0, i1) x [j0, j1)`` holds the
+    samples with ``bxmin <= x < bxmax`` and ``bymin <= y < bymax``::
+
+        (xmin, ymax)
+          o---> i
+          |   x     x     x     x     x
+          v            +-----------+ bymax
+          j   x     x  |  x     x  |  x
+                       |           |
+              x     x  |  x     x  |  x
+                       +-----------+ bymin
+              x     x     x     x     x
+                     bxmin       bxmax
+
+    Here ``i0 = 2`` and ``i1 = 4``.
+    """
     bxmin, bymin, bxmax, bymax = bbox
     h = grid.cellsize / n
     ni = grid.ncol * n
@@ -269,6 +336,18 @@ def prepare_1d_footprint(
     """
     Build the chunk-independent footprint geometry once per network, for
     reuse by :func:`sample_1d_footprint` in every spatial chunk.
+
+    Every edge gets a reach box: its bounding box grown by the maximum
+    half-width ``wmax`` of its segment, converted to a sample index range
+    with one extra sample on each side. No sample outside it can be
+    covered by the edge::
+
+        +----------------------------------+  -+-
+        |                                  |   | wmax
+        |     o======================o     |  -+-
+        |                                  |   | wmax
+        +----------------------------------+  -+-
+        |<--->| wmax
     """
     if edges is None:
         edges = _build_edges(net)
@@ -304,6 +383,18 @@ def _candidate_blocks(
 
     Returns ``(block_i0, block_j0, e_ptr, e_idx)``: each block's first sample
     index and the CSR candidate edges per block, sorted by segment.
+
+    The window is tiled by blocks of ``_BLOCK x _BLOCK`` samples. Below, the
+    edge ``o==o`` with its reach box (dots) is a candidate of blocks ``B``
+    and ``C`` only; blocks without any candidate edge are not returned::
+
+        +--------+--------+--------+
+        |        |  ......|....    |
+        |   A    |B :  o==|==o:  C |
+        |        |  :.....|...:    |
+        +--------+--------+--------+
+        |   D    |   E    |   F    |
+        +--------+--------+--------+
     """
     edges = geometry.edges
     empty = np.zeros(0, dtype=np.int64)
@@ -354,12 +445,34 @@ def _candidate_blocks(
 def _project(
     px: float, py: float, e: int, edges: _Edges
 ) -> tuple[float, float, float, bool]:
-    """
+    r"""
     Project a point on edge ``e``: ``(distance, chainage, signed n, beyond)``.
 
     ``n`` is positive right of the centerline. ``beyond`` flags a projection
     clamped past a flat segment end. A projection clamped onto an interior
-    vertex takes the outer side of the bend.
+    vertex takes the outer side of the bend::
+
+                     x P1  n < 0 (left)
+                     :
+        (x0, y0) o---+------------------>o (x0 + dx, y0 + dy)     x P2
+                     :   travel direction
+                     x P0  n > 0 (right)
+
+    The position ``t`` along the edge (0 at the start, 1 at the end) is
+    clamped to ``[0, 1]``. ``P2`` has ``t > 1``: it projects on the end
+    vertex and, on the last edge of a segment, is beyond the flat end.
+
+    For a bend sharper than 90 degrees the raw side differs between the two
+    edges. Below, ``P`` lies outside the left turn at ``V``, but left of the
+    line of edge ``e - 1``. Both edges clamp it onto ``V``, and the
+    outer-side rule gives it ``n = +d`` on both::
+
+          ^
+           \  edge e
+            \
+             \        x P
+        ------>V
+        edge e-1
     """
     dx = edges.dx[e]
     dy = edges.dy[e]
@@ -385,12 +498,36 @@ def _project(
 def _profile_at(
     k: int, s: float, n: float, profiles: _Profiles
 ) -> tuple[int, float, float]:
-    """
+    r"""
     Forward-filled section of segment ``k`` at chainage ``s``, and the
     profile height and slope at signed distance ``n``.
 
     Returns ``(cs, rel, slope)`` with ``cs`` the sorted section position, or
     ``-1`` if ``n`` is not covered by the profile.
+
+    Along the segment, the last section at chainage ``<= s`` applies, and
+    the first section before any section::
+
+        s:  0            s_a              s_b                  length
+            o-------------+----------------+---------------------o
+            |<--- a ----->|<----- a ------>|<-------- b -------->|
+
+    Across the segment, the height is linearly interpolated between the
+    profile points and held constant between them and ``n = 0`` (dots).
+    ``n`` outside ``[lo, hi]`` is not covered. The slope is zero where the
+    height is held constant::
+
+        rel
+         ^
+         | ......o                       o
+         |        \                     /
+         |         x (n, rel)          /
+         |          \                 /
+         |           o---------------o
+         +-+-----+-----------------------+---> n
+           0     d_0                     d_last
+
+        lo = min(d_0, 0) = 0, hi = max(d_last, 0) = d_last
     """
     a = profiles.cs_ptr[k]
     b = profiles.cs_ptr[k + 1]
@@ -454,6 +591,20 @@ def _sample_blocks(
     Sample ``p`` of block ``g`` is ``p = g * B * B + jj * B + ii`` with
     ``B = _BLOCK``. ``nhit`` holds the true hit count, which may exceed
     ``maxhit``; the caller must then rerun with a larger capacity.
+
+    For every sample ``P`` and every segment among the block's candidate
+    edges, only the nearest edge within the segment's ``wmax`` is
+    projected (:func:`_project`); its profile (:func:`_profile_at`) decides
+    whether the segment covers ``P``. Each covering segment adds one hit::
+
+                        segment 1
+            o--------------o--------------o
+                           :
+                           : d1
+                           x P         P is hit by segments 1 and 2;
+                           : d2        per segment, only the nearest
+            o======o=======o======o    edge counts
+                        segment 2
     """
     nblock = block_i0.size
     npb = _BLOCK * _BLOCK
@@ -531,6 +682,18 @@ def sample_1d_footprint(
 ) -> Samples:
     """
     Sample the 1-D profile footprint of every segment on the target grid.
+
+    The area of a hit is the horizontal sample area ``h * h`` scaled to the
+    area of the sloping profile surface above the sample, with ``slope`` the
+    cross-profile slope at the sample::
+
+                    /|
+          surface /  |  slope * dn
+                /    |
+               +-----+
+                 dn
+
+        area = h * h * sqrt(1 + slope**2)
 
     Parameters
     ----------
@@ -638,11 +801,25 @@ class _Walls(NamedTuple):
 
 
 def _build_walls(net: PackedNetwork, profiles: _Profiles) -> _Walls:
-    """
+    r"""
     Find walls: consecutive (sorted) profile points of one section with equal
     distance and different levels. A section holds from its chainage (the
     segment start for the first section) to the next section's chainage (the
-    segment end for the last), as the footprint's forward fill.
+    segment end for the last), as the footprint's forward fill::
+
+        rel
+         ^
+         |  o                       o  high
+         |   \                      |
+         |    \                     |        wall: two consecutive points
+         |     \                    o  low   with equal distance and
+         |      \                  /         different levels
+         |       o----------------o
+         +-----------------------------------> distance
+
+        chainage:  0          s_0           s_1                 length
+                   o-----------+-------------+--------------------o
+        span:      |<------ section 0 ------>|<--- section 1 ---->|
     """
     nsection = profiles.cs_s.size
     nseg = profiles.cs_ptr.size - 1
@@ -685,7 +862,21 @@ def _split_centerline(
     """
     Cut edges at the grid lines: ``(edge, t0, t1)`` per piece, with ``t`` the
     position along the edge in ``[0, 1]``. Pieces of an edge are ordered and
-    cover it entirely.
+    cover it entirely::
+
+                   |            |            |
+              -----+------------+------------+-----
+                   |            |            |
+              o====x============x=====o      |
+            t = 0  |  t1        |  t2   t = 1
+                   |            |            |
+              -----+------------+------------+-----
+
+        pieces: [0, t1], [t1, t2], [t2, 1]
+
+    Cuts at both the vertical and the horizontal grid lines are collected,
+    sorted along the edge, and zero-length pieces (e.g. at a cell corner)
+    are dropped.
     """
     c = grid.cellsize
     x1 = edges.x0 + edges.dx
@@ -754,7 +945,16 @@ def _wall_overlaps(
 ]:
     """
     Overlaps of centerline pieces ``[a, b)`` with the spans of their
-    segment's walls: ``(piece, wall, lo, hi)`` per overlap.
+    segment's walls: ``(piece, wall, lo, hi)`` per overlap::
+
+        chainage  ------------------------------------------------->
+        piece           a========================b
+        span 0    |--------------------|
+        span 1                         |--------------------------|
+        overlap         lo==========hi
+        overlap                        lo=========hi
+
+    Every overlap is repeated for each wall of the span's section.
     """
     count = 0
     for i in range(piece_seg.size):
@@ -805,7 +1005,16 @@ def wall_contributions(
 
     to the cell holding the piece, with the conductance-weighted stage and
     infiltration factor. ``h`` is zero at ``stage == BTML + low`` (strict
-    wetness, as the footprint).
+    wetness, as the footprint)::
+
+                              o  BTML + high
+                              |
+                stage ~~~~~~~~|~~~~~~~~~~  -+-
+                              |             | h
+                              o  BTML + low -+-
+
+    A wall fully below the stage has ``h = high - low``, one above it
+    ``h = 0``.
 
     Walls have no horizontal area and do not set ``bottom`` (all ``+inf``).
     ``fallback_bottom`` is the lowest ``BTML + low`` of a wall overlap wet in

@@ -97,6 +97,17 @@ class _Rectangles(NamedTuple):
 
 
 def _rectangles(net: PackedNetwork) -> _Rectangles:
+    """
+    Pixel rectangles from their centres and their section's cell size::
+
+        y1  +-----------+
+            |           |
+            |     x     |  |DY|     x = (pixel_x, pixel_y)
+            |           |
+        y0  +-----------+
+            x0          x1
+            |<-- |DX| ->|
+    """
     sections = net.sections
     if not isinstance(sections, Sections2D):
         raise ValueError("The network has no 2-D cross-sections.")
@@ -121,7 +132,22 @@ def _grid_edges(grid: GridSpec) -> tuple[float, float, float, float]:
 
 
 def _overlaps_grid(rect: _Rectangles, grid: GridSpec) -> NDArray[np.bool_]:
-    """Whether each rectangle overlaps the grid by more than a sliver."""
+    """
+    Whether each rectangle overlaps the grid by more than a sliver::
+
+             grid edge (xmin)
+                         |    grid
+        +---------+      |
+        |    A    |      |          A: no overlap
+        +---------+      |
+               +---------+
+               |    C    |          C: touches the edge, wx <= tol
+               +---------+
+                    +----+----+
+                    |    | B  |     B: wx > tol and wy > tol
+                    +----+----+
+                         |<-->| wx
+    """
     xmin, xmax, ymin, ymax = _grid_edges(grid)
     tol = _TOLERANCE * grid.cellsize
     wx = np.minimum(rect.x1, xmax) - np.maximum(rect.x0, xmin)
@@ -132,7 +158,21 @@ def _overlaps_grid(rect: _Rectangles, grid: GridSpec) -> NDArray[np.bool_]:
 def _flat_cell(
     i: NDArray[np.int64], j: NDArray[np.int64], grid: GridSpec
 ) -> NDArray[np.int64]:
-    """Flat cell index from geographic indices (``i`` east, ``j`` south)."""
+    """
+    Flat cell index from geographic indices (``i`` east, ``j`` south).
+
+    Geographic indices start at the north-west grid corner; the flat index
+    follows the storage order of the grid's ``x``/``y`` coordinates::
+
+        (xmin, ymax)
+            o---> i (east)
+            |
+            v
+            j (south)
+
+        col = i                if x ascending,  ncol - 1 - i if descending
+        row = nrow - 1 - j     if y ascending,  j            if descending
+    """
     col = grid.ncol - 1 - i if grid.x_descending else i
     row = j if grid.y_descending else grid.nrow - 1 - j
     return (row * grid.ncol + col).astype(np.int64)
@@ -171,6 +211,22 @@ def pixel_pieces(
     outside the grid are dropped (clipped, not clamped). Overlaps narrower
     than ``1e-9 * cellsize`` in x or y are floating-point slivers of pixels
     touching a cell edge and are dropped too.
+
+    Below, a pixel is cut by the cell edges into the pieces ``p0`` to
+    ``p3``, one per cell it overlaps; each piece's area is the exact
+    overlap area::
+
+        +----------+----------+
+        |          |          |
+        |    +-----+-----+    |
+        |    | p0  | p1  |    |
+        +----+-----+-----+----+
+        |    | p2  | p3  |    |
+        |    +-----+-----+    |
+        |          |          |
+        +----------+----------+
+
+    A piece is emitted only if its own centre lies in ``bbox``.
 
     Parameters
     ----------
@@ -340,7 +396,17 @@ def centerline_forcing_2d(
     total length over total conductance. A section takes the forcing of the
     cell holding its centerline location (its chainage, clipped to the
     segment); if that cell holds no sample (e.g. it lies outside the grid),
-    the populated centerline cell with the nearest cell centre is used.
+    the populated centerline cell with the nearest cell centre is used::
+
+        +------------+------------+------------+
+        |            |            |            |
+        o---x-----x--|---x--S--x--|---x-----x--o   segment centerline
+        |            |            |            |
+        +------------+------------+------------+
+
+        x: centerline samples at (k + 0.5) * spacing, spacing <= cellsize / 2
+        S: centerline location of a section; it takes the forcing of the
+           samples (of all segments) in its cell
 
     Parameters
     ----------
