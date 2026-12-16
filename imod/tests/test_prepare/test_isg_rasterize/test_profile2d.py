@@ -13,7 +13,7 @@ from imod.common.utilities.isg.aggregate import (
 from imod.common.utilities.isg.forcing import Forcing, build_forcing
 from imod.common.utilities.isg.network import (
     PackedNetwork,
-    SectionData,
+    Sections2D,
     pack_network,
 )
 from imod.common.utilities.isg.profile2d import (
@@ -21,6 +21,7 @@ from imod.common.utilities.isg.profile2d import (
     centerline_forcing_2d,
     pixel_contributions,
     pixel_pieces,
+    prepare_pixels,
 )
 from imod.common.utilities.isg.validation import GridSpec
 from imod.tests.fixtures.isg_fixtures import make_single_segment_2d_isg
@@ -43,13 +44,10 @@ def make_2d_network(
     pixels = [np.asarray(s[5], dtype=np.float64).reshape(-1, 4) for s in sections]
     counts = [p.shape[0] for p in pixels]
     allpx = np.concatenate(pixels)
-    sec = SectionData(
-        profile_kind="2d",
+    sec = Sections2D(
         segment=np.asarray([s[0] for s in sections], dtype=np.int64),
         chainage=np.asarray([s[1] for s in sections], dtype=np.float64),
         offsets=np.concatenate(([0], np.cumsum(counts))).astype(np.int64),
-        distance=np.zeros(0),
-        level=np.zeros(0),
         pixel_x=allpx[:, 0].copy(),
         pixel_y=allpx[:, 1].copy(),
         pixel_z=allpx[:, 2].copy(),
@@ -156,6 +154,15 @@ def single_cell_network(
 ) -> PackedNetwork:
     # 5 x 5 pixels; all of them inside cell 0 (x 0..10, y 10..20).
     return make_2d_network([TOP_ROW], [(0, 5.0, 5.0, 5.0, href, pixels)])
+
+
+def test_pixel_pieces_rejects_1d_network_with_cached_pixels() -> None:
+    grid = square_grid()
+    network_1d = make_network([TOP_ROW], [(0, 0.0, [0.0], [0.0])])
+    pixels = prepare_pixels(single_cell_network([(5.0, 15.0, 1.0, 0.0)]), grid)
+
+    with pytest.raises(ValueError, match="network has no 2-D cross-sections"):
+        pixel_pieces(network_1d, grid, EVERYWHERE, pixels=pixels)
 
 
 def test_zp_positive() -> None:

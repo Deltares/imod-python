@@ -10,8 +10,9 @@ timestamps and invalid or out-of-range values are rejected with a
 than silently skipped.
 """
 
+from collections.abc import Sequence
 from os import PathLike
-from typing import Any, Literal, NamedTuple
+from typing import Any, NamedTuple, TypeAlias
 
 import numpy as np
 import pandas as pd
@@ -47,51 +48,65 @@ class SegmentGeometry(NamedTuple):
     vertex_chainage: NDArray[np.float64]
 
 
-class SectionData(NamedTuple):
+class Sections1D(NamedTuple):
     """
-    Flattened cross-sections: 1-D profiles or 2-D pixel grids, never both.
+    Flattened 1-D cross-sections.
 
     Parameters
     ----------
-    profile_kind: {"1d", "2d"}
-        Whether sections are 1-D profiles or 2-D pixel grids.
     segment: np.ndarray
-        Shape ``(nsection,)``, dtype int64. Owning segment index (0-based)
-        of each section.
+        Shape ``(nsection,)``, dtype int64. Owning segment index (0-based).
     chainage: np.ndarray
-        Shape ``(nsection,)``. Distance along the owning segment.
+        Shape ``(nsection,)``. Distance along each owning segment.
     offsets: np.ndarray
-        Shape ``(nsection + 1,)``, dtype int64. Section ``j`` owns points
-        (1-D) or pixels (2-D) in ``offsets[j]:offsets[j + 1]``.
+        Shape ``(nsection + 1,)``, dtype int64. Section ``j`` owns profile
+        points in ``offsets[j]:offsets[j + 1]``.
     distance: np.ndarray
-        1-D only; shape ``(npoint,)``. Across-profile distance, left negative.
+        Shape ``(npoint,)``. Across-profile distance, with left negative.
     level: np.ndarray
-        1-D only; shape ``(npoint,)``. Bottom level of the profile.
-    pixel_x: np.ndarray
-        2-D only; shape ``(npixel,)``. Pixel centre x-coordinate.
-    pixel_y: np.ndarray
-        2-D only; shape ``(npixel,)``. Pixel centre y-coordinate.
-    pixel_z: np.ndarray
-        2-D only; shape ``(npixel,)``. Pixel bottom elevation.
-    pixel_zp: np.ndarray
-        2-D only; shape ``(npixel,)``. Signed Zp: 0 if unavailable (a
-        :class:`~imod.formats.isg.CrossSection2D` without packed levels).
-    cell_dx: np.ndarray
-        2-D only; shape ``(nsection,)``. Pixel width ``|DX|`` of the section.
-    cell_dy: np.ndarray
-        2-D only; shape ``(nsection,)``. Pixel height ``|DY|`` of the
-        section.
-    href: np.ndarray
-        2-D only; shape ``(nsection,)``. Reference height HREF of the
-        section.
+        Shape ``(npoint,)``. Bottom level of each profile point.
     """
 
-    profile_kind: Literal["1d", "2d"]
     segment: NDArray[np.int64]
     chainage: NDArray[np.float64]
     offsets: NDArray[np.int64]
     distance: NDArray[np.float64]
     level: NDArray[np.float64]
+
+
+class Sections2D(NamedTuple):
+    """
+    Flattened 2-D cross-section pixel grids.
+
+    Parameters
+    ----------
+    segment: np.ndarray
+        Shape ``(nsection,)``, dtype int64. Owning segment index (0-based).
+    chainage: np.ndarray
+        Shape ``(nsection,)``. Distance along each owning segment.
+    offsets: np.ndarray
+        Shape ``(nsection + 1,)``, dtype int64. Section ``j`` owns pixels in
+        ``offsets[j]:offsets[j + 1]``.
+    pixel_x: np.ndarray
+        Shape ``(npixel,)``. Pixel centre x-coordinate.
+    pixel_y: np.ndarray
+        Shape ``(npixel,)``. Pixel centre y-coordinate.
+    pixel_z: np.ndarray
+        Shape ``(npixel,)``. Pixel bottom elevation.
+    pixel_zp: np.ndarray
+        Shape ``(npixel,)``. Signed Zp; 0 if unavailable (a
+        :class:`~imod.formats.isg.CrossSection2D` without packed levels).
+    cell_dx: np.ndarray
+        Shape ``(nsection,)``. Pixel width ``|DX|`` of each section.
+    cell_dy: np.ndarray
+        Shape ``(nsection,)``. Pixel height ``|DY|`` of each section.
+    href: np.ndarray
+        Shape ``(nsection,)``. Reference height HREF of each section.
+    """
+
+    segment: NDArray[np.int64]
+    chainage: NDArray[np.float64]
+    offsets: NDArray[np.int64]
     pixel_x: NDArray[np.float64]
     pixel_y: NDArray[np.float64]
     pixel_z: NDArray[np.float64]
@@ -99,6 +114,9 @@ class SectionData(NamedTuple):
     cell_dx: NDArray[np.float64]
     cell_dy: NDArray[np.float64]
     href: NDArray[np.float64]
+
+
+SectionData: TypeAlias = Sections1D | Sections2D
 
 
 class CalcPointSeries(NamedTuple):
@@ -220,6 +238,24 @@ def _segment_label(isg: "ISG[Any]", k: int) -> str:
     return f"segment {k} ({str(isg.label[k])!r})"
 
 
+def _offsets(counts: Sequence[int] | NDArray[np.int64]) -> NDArray[np.int64]:
+    """Build CSR-style offsets from item counts."""
+    return np.concatenate(
+        (np.zeros(1, dtype=np.int64), np.cumsum(counts, dtype=np.int64))
+    )
+
+
+def _check_segment_coverage(
+    isg: "ISG[Any]", kind: str, segment: NDArray[np.int64]
+) -> None:
+    """Reject networks missing a required record on any segment."""
+    counts = np.bincount(segment, minlength=len(isg))
+    missing = np.flatnonzero(counts == 0)
+    if missing.size:
+        names = ", ".join(_segment_label(isg, int(k)) for k in missing)
+        raise ValueError(f"{_source(isg)}: missing {kind} for {names}.")
+
+
 def _validate_series(
     source: str,
     label: str,
@@ -269,6 +305,53 @@ def _validate_series(
     return order
 
 
+def _pack_series(
+    isg: "ISG[Any]",
+    kind: str,
+    segment: NDArray[np.int64],
+    all_times: NDArray[np.datetime64],
+    values: dict[str, NDArray[np.float64]],
+    first: NDArray[np.int64],
+    count: NDArray[np.int64],
+) -> tuple[
+    NDArray[np.datetime64],
+    NDArray[np.int64],
+    dict[str, NDArray[np.float64]],
+]:
+    """Sort and validate a variable-length time series for each station."""
+    source = _source(isg)
+    times_parts: list[NDArray[np.datetime64]] = []
+    value_parts: dict[str, list[NDArray[np.float64]]] = {name: [] for name in values}
+    record_counts: list[int] = []
+
+    for i in range(segment.size):
+        start, stop = int(first[i]), int(first[i] + count[i])
+        times = all_times[start:stop]
+        station_values = {name: value[start:stop] for name, value in values.items()}
+        order = _validate_series(
+            source,
+            _segment_label(isg, int(segment[i])),
+            kind,
+            times,
+            **station_values,
+        )
+        times_parts.append(times[order])
+        for name, value in station_values.items():
+            value_parts[name].append(value[order])
+        record_counts.append(times.size)
+
+    time = (
+        np.concatenate(times_parts)
+        if times_parts
+        else np.empty(0, dtype="datetime64[ns]")
+    )
+    packed_values = {
+        name: np.concatenate(parts) if parts else np.empty(0, dtype=np.float64)
+        for name, parts in value_parts.items()
+    }
+    return time, _offsets(record_counts), packed_values
+
+
 def _pack_geometry(isg: "ISG[Any]") -> SegmentGeometry:
     """Pack and validate segment polylines; see :class:`SegmentGeometry`."""
     source = _source(isg)
@@ -281,9 +364,7 @@ def _pack_geometry(isg: "ISG[Any]") -> SegmentGeometry:
         ],
         axis=1,
     )
-    seg_offsets = np.concatenate(
-        ([0], np.cumsum(np.asarray(isg.nseg, dtype=np.int64)))
-    ).astype(np.int64)
+    seg_offsets = _offsets(np.asarray(isg.nseg, dtype=np.int64))
     seg_length = np.empty(nseg_count, dtype=np.float64)
     vertex_chainage = np.empty(xy.shape[0], dtype=np.float64)
     for k in range(nseg_count):
@@ -319,9 +400,10 @@ def _pack_geometry(isg: "ISG[Any]") -> SegmentGeometry:
 
 
 def _pack_sections(isg: "ISG[Any]") -> SectionData:
-    """Pack and validate cross-sections; see :class:`SectionData`."""
+    """Pack and validate cross-sections; see :class:`Sections1D` and
+    :class:`Sections2D`.
+    """
     source = _source(isg)
-    nseg_count = len(isg)
     n = np.asarray(isg.isc1.n, dtype=np.int64)
     is_1d = n > 0
     is_2d = n < 0
@@ -332,24 +414,18 @@ def _pack_sections(isg: "ISG[Any]") -> SectionData:
         )
 
     segment = isg.segment("isc1") - 1
-    counts = np.bincount(segment, minlength=nseg_count)
-    missing = np.flatnonzero(counts == 0)
-    if missing.size:
-        names = ", ".join(_segment_label(isg, int(k)) for k in missing)
-        raise ValueError(f"{source}: missing cross-sections for {names}.")
+    _check_segment_coverage(isg, "cross-sections", segment)
 
-    profile_kind: Literal["1d", "2d"] = "2d" if is_2d.any() else "1d"
     cross_sections = isg.cross_sections()
     chainage = np.asarray(isg.isc1.dist, dtype=np.float64)
-    empty = np.empty(0, dtype=np.float64)
 
-    if profile_kind == "1d":
+    if is_1d.any():
         distances, levels, counts_per_section = [], [], []
         for i, section in enumerate(cross_sections):
             if not isinstance(section, CrossSection1D):
                 raise ValueError(
                     f"{source}: {_segment_label(isg, int(segment[i]))} is "
-                    "not a 1-D cross-section, despite profile_kind='1d'."
+                    "not a 1-D cross-section, despite its positive point count."
                 )
             d = np.asarray(section.distance, dtype=np.float64)
             b = np.asarray(section.bottom, dtype=np.float64)
@@ -361,21 +437,12 @@ def _pack_sections(isg: "ISG[Any]") -> SectionData:
             distances.append(d)
             levels.append(b)
             counts_per_section.append(d.size)
-        offsets = np.concatenate(([0], np.cumsum(counts_per_section))).astype(np.int64)
-        return SectionData(
-            profile_kind="1d",
+        return Sections1D(
             segment=segment,
             chainage=chainage,
-            offsets=offsets,
+            offsets=_offsets(counts_per_section),
             distance=np.concatenate(distances),
             level=np.concatenate(levels),
-            pixel_x=empty,
-            pixel_y=empty,
-            pixel_z=empty,
-            pixel_zp=empty,
-            cell_dx=empty,
-            cell_dy=empty,
-            href=empty,
         )
 
     pixel_x_parts, pixel_y_parts, pixel_z_parts, pixel_zp_parts = [], [], [], []
@@ -387,7 +454,7 @@ def _pack_sections(isg: "ISG[Any]") -> SectionData:
         if not isinstance(section, BaseCrossSection2D):
             raise ValueError(
                 f"{source}: {_segment_label(isg, int(segment[i]))} is not a "
-                "2-D cross-section, despite profile_kind='2d'."
+                "2-D cross-section, despite its negative point count."
             )
         x = np.asarray(section.x, dtype=np.float64)
         y = np.asarray(section.y, dtype=np.float64)
@@ -416,14 +483,10 @@ def _pack_sections(isg: "ISG[Any]") -> SectionData:
         cell_dy[i] = dy
         href[i] = float(section.href)
         counts_per_section.append(x.size)
-    offsets = np.concatenate(([0], np.cumsum(counts_per_section))).astype(np.int64)
-    return SectionData(
-        profile_kind="2d",
+    return Sections2D(
         segment=segment,
         chainage=chainage,
-        offsets=offsets,
-        distance=empty,
-        level=empty,
+        offsets=_offsets(counts_per_section),
         pixel_x=np.concatenate(pixel_x_parts),
         pixel_y=np.concatenate(pixel_y_parts),
         pixel_z=np.concatenate(pixel_z_parts),
@@ -437,7 +500,6 @@ def _pack_sections(isg: "ISG[Any]") -> SectionData:
 def _pack_calc_points(isg: "ISG[Any]") -> CalcPointSeries:
     """Pack and validate calculation-point series; see :class:`CalcPointSeries`."""
     source = _source(isg)
-    nseg_count = len(isg)
     if not isinstance(isg.isd2, RivISD2):
         raise ValueError(
             f"{source}: pack_network only supports RIV-style ISGs (ASFR=0); "
@@ -445,103 +507,55 @@ def _pack_calc_points(isg: "ISG[Any]") -> CalcPointSeries:
         )
 
     segment = isg.segment("isd1") - 1
-    counts = np.bincount(segment, minlength=nseg_count)
-    missing = np.flatnonzero(counts == 0)
-    if missing.size:
-        names = ", ".join(_segment_label(isg, int(k)) for k in missing)
-        raise ValueError(f"{source}: missing calculation points for {names}.")
+    _check_segment_coverage(isg, "calculation points", segment)
 
     chainage = np.asarray(isg.isd1.dist, dtype=np.float64)
     all_times = isg.isd2.time().to_numpy()
-    stage_all = np.asarray(isg.isd2.wlvl, dtype=np.float64)
-    bottom_all = np.asarray(isg.isd2.btml, dtype=np.float64)
-    resistance_all = np.asarray(isg.isd2.resis, dtype=np.float64)
-    factor_all = np.asarray(isg.isd2.inff, dtype=np.float64)
+    values = {
+        "stage": np.asarray(isg.isd2.wlvl, dtype=np.float64),
+        "bottom": np.asarray(isg.isd2.btml, dtype=np.float64),
+        "resistance": np.asarray(isg.isd2.resis, dtype=np.float64),
+        "factor": np.asarray(isg.isd2.inff, dtype=np.float64),
+    }
     first = np.asarray(isg.isd1.iref, dtype=np.int64) - 1
     count = np.asarray(isg.isd1.n, dtype=np.int64)
-
-    times_parts, stage_parts, bottom_parts, resis_parts, factor_parts = (
-        [],
-        [],
-        [],
-        [],
-        [],
+    time, offsets, packed = _pack_series(
+        isg, "calculation point", segment, all_times, values, first, count
     )
-    offsets = [0]
-    for i in range(len(isg.isd1)):
-        start, stop = int(first[i]), int(first[i] + count[i])
-        label = _segment_label(isg, int(segment[i]))
-        t = all_times[start:stop]
-        stage = stage_all[start:stop]
-        bottom = bottom_all[start:stop]
-        resistance = resistance_all[start:stop]
-        factor = factor_all[start:stop]
-        order = _validate_series(
-            source,
-            label,
-            "calculation point",
-            t,
-            stage=stage,
-            bottom=bottom,
-            resistance=resistance,
-            factor=factor,
-        )
-        times_parts.append(t[order])
-        stage_parts.append(stage[order])
-        bottom_parts.append(bottom[order])
-        resis_parts.append(resistance[order])
-        factor_parts.append(factor[order])
-        offsets.append(offsets[-1] + t.size)
 
     return CalcPointSeries(
         segment=segment,
         chainage=chainage,
-        offsets=np.asarray(offsets, dtype=np.int64),
-        time=np.concatenate(times_parts),
-        stage=np.concatenate(stage_parts),
-        bottom=np.concatenate(bottom_parts),
-        resistance=np.concatenate(resis_parts),
-        factor=np.concatenate(factor_parts),
+        offsets=offsets,
+        time=time,
+        stage=packed["stage"],
+        bottom=packed["bottom"],
+        resistance=packed["resistance"],
+        factor=packed["factor"],
     )
 
 
 def _pack_structures(isg: "ISG[Any]") -> StructureSeries:
     """Pack and validate structure series; see :class:`StructureSeries`."""
-    source = _source(isg)
-    nstructures = len(isg.ist1)
     segment = isg.segment("ist1") - 1
     chainage = np.asarray(isg.ist1.dist, dtype=np.float64)
     all_times = isg.ist2.time().to_numpy()
-    up_all = np.asarray(isg.ist2.wlvl_up, dtype=np.float64)
-    down_all = np.asarray(isg.ist2.wlvl_dwn, dtype=np.float64)
+    values = {
+        "stage_up": np.asarray(isg.ist2.wlvl_up, dtype=np.float64),
+        "stage_down": np.asarray(isg.ist2.wlvl_dwn, dtype=np.float64),
+    }
     first = np.asarray(isg.ist1.iref, dtype=np.int64) - 1
     count = np.asarray(isg.ist1.n, dtype=np.int64)
-
-    times_parts, up_parts, down_parts = [], [], []
-    offsets = [0]
-    for i in range(nstructures):
-        start, stop = int(first[i]), int(first[i] + count[i])
-        label = _segment_label(isg, int(segment[i]))
-        t = all_times[start:stop]
-        up = up_all[start:stop]
-        down = down_all[start:stop]
-        order = _validate_series(
-            source, label, "structure", t, stage_up=up, stage_down=down
-        )
-        times_parts.append(t[order])
-        up_parts.append(up[order])
-        down_parts.append(down[order])
-        offsets.append(offsets[-1] + t.size)
-
-    empty_time = np.empty(0, dtype="datetime64[ns]")
-    empty = np.empty(0, dtype=np.float64)
+    time, offsets, packed = _pack_series(
+        isg, "structure", segment, all_times, values, first, count
+    )
     return StructureSeries(
         segment=segment,
         chainage=chainage,
-        offsets=np.asarray(offsets, dtype=np.int64),
-        time=np.concatenate(times_parts) if times_parts else empty_time,
-        stage_up=np.concatenate(up_parts) if up_parts else empty,
-        stage_down=np.concatenate(down_parts) if down_parts else empty,
+        offsets=offsets,
+        time=time,
+        stage_up=packed["stage_up"],
+        stage_down=packed["stage_down"],
     )
 
 

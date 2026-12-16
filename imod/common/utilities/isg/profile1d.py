@@ -43,7 +43,7 @@ from imod.common.utilities.isg.forcing import (
     Forcing,
     station_weights,
 )
-from imod.common.utilities.isg.network import PackedNetwork
+from imod.common.utilities.isg.network import PackedNetwork, Sections1D
 from imod.common.utilities.isg.validation import GridSpec
 
 #: Initial number of segment hits stored per sample. Samples covered by more
@@ -70,7 +70,7 @@ class Samples(NamedTuple):
         is the first ``y`` coordinate, whether ascending or descending).
     section: np.ndarray
         Shape ``(nhit,)``, int64. Index of the forward-filled section in
-        :class:`~imod.common.utilities.isg.network.SectionData`.
+        :class:`~imod.common.utilities.isg.network.Sections1D`.
     level_rel: np.ndarray
         Shape ``(nhit,)``. Profile height above the section minimum.
     area: np.ndarray
@@ -173,7 +173,7 @@ def _build_edges(net: PackedNetwork) -> _Edges:
 
 def _build_profiles(net: PackedNetwork) -> _Profiles:
     sections = net.sections
-    if sections.profile_kind != "1d":
+    if not isinstance(sections, Sections1D):
         raise ValueError("sample_1d_footprint requires 1-D cross-sections.")
     nseg = net.geometry.seg_offsets.size - 1
     nsection = sections.segment.size

@@ -21,7 +21,12 @@ from imod.common.utilities.isg.aggregate import (
     sample_weights,
 )
 from imod.common.utilities.isg.forcing import Forcing, build_forcing
-from imod.common.utilities.isg.network import PackedNetwork, load_isg, pack_network
+from imod.common.utilities.isg.network import (
+    PackedNetwork,
+    Sections2D,
+    load_isg,
+    pack_network,
+)
 from imod.common.utilities.isg.profile1d import (
     Samples,
     _build_edges,
@@ -354,7 +359,7 @@ def rasterize_isg(
 
     forcing = build_forcing(net, edges)
     n_period = edges.size - 1
-    if net.sections.profile_kind == "2d":
+    if isinstance(net.sections, Sections2D):
         parts = _rasterize_2d(net, forcing, grid)
     else:
         parts = _rasterize_1d(net, forcing, grid, resolution)

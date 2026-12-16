@@ -9,7 +9,7 @@ from imod.common.utilities.isg import profile1d
 from imod.common.utilities.isg.network import (
     CalcPointSeries,
     PackedNetwork,
-    SectionData,
+    Sections1D,
     SegmentGeometry,
     StructureSeries,
 )
@@ -49,21 +49,12 @@ def make_network(lines: Sequence[Line], sections: Sequence[Section]) -> PackedNe
         vertex_chainage=np.concatenate(chainage),
     )
     npoint = [len(s[2]) for s in sections]
-    nsection = len(sections)
-    sec = SectionData(
-        profile_kind="1d",
+    sec = Sections1D(
         segment=np.asarray([s[0] for s in sections], dtype=np.int64),
         chainage=np.asarray([s[1] for s in sections], dtype=np.float64),
         offsets=np.concatenate(([0], np.cumsum(npoint))).astype(np.int64),
         distance=np.concatenate([np.asarray(s[2], dtype=np.float64) for s in sections]),
         level=np.concatenate([np.asarray(s[3], dtype=np.float64) for s in sections]),
-        pixel_x=_empty_f(),
-        pixel_y=_empty_f(),
-        pixel_z=_empty_f(),
-        pixel_zp=_empty_f(),
-        cell_dx=np.zeros(nsection),
-        cell_dy=np.zeros(nsection),
-        href=np.zeros(nsection),
     )
     calc = CalcPointSeries(
         segment=_empty_i(),

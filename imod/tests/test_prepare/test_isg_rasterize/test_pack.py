@@ -3,7 +3,13 @@
 import numpy as np
 import pytest
 
-from imod.common.utilities.isg.network import PackedNetwork, load_isg, pack_network
+from imod.common.utilities.isg.network import (
+    PackedNetwork,
+    Sections1D,
+    Sections2D,
+    load_isg,
+    pack_network,
+)
 from imod.formats import isg
 from imod.tests.fixtures.isg_fixtures import (
     make_single_segment_2d_isg,
@@ -15,7 +21,9 @@ def test_pack_1d_ok(isg_1d_straight: "isg.ISG[np.float32]") -> None:
     packed = pack_network(isg_1d_straight)
 
     assert isinstance(packed, PackedNetwork)
-    assert packed.sections.profile_kind == "1d"
+    assert isinstance(packed.sections, Sections1D)
+    assert not hasattr(packed.sections, "profile_kind")
+    assert not hasattr(packed.sections, "pixel_x")
     np.testing.assert_allclose(packed.geometry.xy, [[0.0, 0.0], [100.0, 0.0]])
     np.testing.assert_array_equal(packed.geometry.seg_offsets, [0, 2])
     np.testing.assert_allclose(packed.geometry.seg_length, [100.0])
@@ -33,7 +41,7 @@ def test_pack_1d_ok(isg_1d_straight: "isg.ISG[np.float32]") -> None:
 def test_pack_1d_bend_ok(isg_1d_bend: "isg.ISG[np.float32]") -> None:
     packed = pack_network(isg_1d_bend)
 
-    assert packed.sections.profile_kind == "1d"
+    assert isinstance(packed.sections, Sections1D)
     np.testing.assert_allclose(packed.geometry.seg_length, [200.0])
     np.testing.assert_allclose(packed.geometry.vertex_chainage, [0.0, 100.0, 200.0])
 
@@ -41,7 +49,9 @@ def test_pack_1d_bend_ok(isg_1d_bend: "isg.ISG[np.float32]") -> None:
 def test_pack_2d_ok(isg_2d_simple: "isg.ISG[np.float32]") -> None:
     packed = pack_network(isg_2d_simple)
 
-    assert packed.sections.profile_kind == "2d"
+    assert isinstance(packed.sections, Sections2D)
+    assert not hasattr(packed.sections, "profile_kind")
+    assert not hasattr(packed.sections, "distance")
     assert packed.sections.pixel_x.size == 2
     np.testing.assert_allclose(packed.sections.cell_dx, [5.0])
     np.testing.assert_allclose(packed.sections.cell_dy, [5.0])

@@ -43,7 +43,7 @@ from imod.common.utilities.isg.forcing import (
     Forcing,
     station_weights,
 )
-from imod.common.utilities.isg.network import PackedNetwork
+from imod.common.utilities.isg.network import PackedNetwork, Sections2D
 from imod.common.utilities.isg.validation import GridSpec
 
 #: Overlaps narrower than this fraction of the cell size are floating-point
@@ -64,7 +64,7 @@ class PixelPieces(NamedTuple):
         :class:`~imod.common.utilities.isg.profile1d.Samples`).
     section: np.ndarray
         Shape ``(npiece,)``, int64. Index into
-        :class:`~imod.common.utilities.isg.network.SectionData`.
+        :class:`~imod.common.utilities.isg.network.Sections2D`.
     level: np.ndarray
         Shape ``(npiece,)``. Absolute bottom elevation ``Z`` of the pixel.
     area: np.ndarray
@@ -98,7 +98,7 @@ class _Rectangles(NamedTuple):
 
 def _rectangles(net: PackedNetwork) -> _Rectangles:
     sections = net.sections
-    if sections.profile_kind != "2d":
+    if not isinstance(sections, Sections2D):
         raise ValueError("The network has no 2-D cross-sections.")
     section = np.repeat(
         np.arange(sections.segment.size, dtype=np.int64), np.diff(sections.offsets)
@@ -191,6 +191,8 @@ def pixel_pieces(
     PixelPieces
     """
     sections = net.sections
+    if not isinstance(sections, Sections2D):
+        raise ValueError("The network has no 2-D cross-sections.")
     if pixels is None:
         pixels = prepare_pixels(net, grid)
     rect = pixels.rect
@@ -353,7 +355,7 @@ def centerline_forcing_2d(
     -------
     RowForcing
         Shape ``(n_period, n_section)``, one row per section in the order of
-        :class:`~imod.common.utilities.isg.network.SectionData`; ``base`` is
+        :class:`~imod.common.utilities.isg.network.Sections2D`; ``base`` is
         zero. Sections without any pixel on the grid are not needed and get
         NaN.
 
