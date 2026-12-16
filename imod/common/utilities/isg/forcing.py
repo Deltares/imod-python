@@ -380,7 +380,7 @@ def _station_weights(
         o--------------------|-----------------------------o
                             ^   ^
                        side=up  side=down
-                 
+
         x < x0: hold x0       x > x1: hold x1
     """
     if xp.size == 1:
