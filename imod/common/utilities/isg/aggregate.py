@@ -207,7 +207,21 @@ def _evaluate_groups(
 
     Group ``g`` owns sorted levels ``level[ptr[g]:ptr[g + 1]]`` and prefix
     sums ``prefix[ptr[g] + g : ptr[g + 1] + g + 1]``; ``cell``, ``row`` and
-    ``gate`` are per group.
+    ``gate`` are per group. For one group and period, the strict gate test
+    ``stage > gate`` must pass before the wet threshold is applied. Sorted
+    levels below ``stage - base`` form a prefix; the prefix sum gives their
+    total coefficient in constant time after the binary search::
+
+        sorted level:  z0      z1      z2      z3
+                       |       |       |       |
+        wet (< s-base): yes     yes     no      no
+                                      ^
+                                 threshold
+
+        prefix:        P0------P1------P2------P3------P4
+                       |<-- wet coefficients -->|
+        conductance = (P2 - P0) / resistance
+        bottom       = base + z0
     """
     n_period = stage.shape[0]
     n_group = ptr.size - 1
@@ -321,6 +335,19 @@ def _evaluate_samples(
     """
     As :func:`_evaluate_groups`, but per sample with forcing interpolated
     between stations ``lower`` and ``upper`` with weight ``t``.
+
+    The sample's position between its two forcing stations determines the
+    linear interpolation weight ``t``. Its relative level is compared with
+    the interpolated stage above the interpolated base::
+
+        chainage:  station a        sample i                 station b
+                   o----------------x--------------------------o
+                   |<-- 1 - t ---->|<----------- t ---------->|
+
+        stage_i = (1 - t) * stage_a + t * stage_b
+        base_i  = (1 - t) * base_a  + t * base_b
+        wet iff level_i < stage_i - base_i
+        conductance = coef_i / interpolated_resistance
     """
     n_period = stage.shape[0]
     cond = np.zeros((n_period, n_cell))
