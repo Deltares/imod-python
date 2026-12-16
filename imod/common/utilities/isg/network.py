@@ -1,0 +1,638 @@
+"""
+Packing and validation of ISG river networks into typed arrays.
+
+:func:`pack_network` validates an :class:`~imod.formats.isg.ISG` network and
+packs its segment geometries, cross-sections, calculation-point series and
+structures into flat, typed NumPy arrays grouped in a :class:`PackedNetwork`.
+Validation is strict: missing data, malformed geometry, ambiguous duplicate
+timestamps and invalid or out-of-range values are rejected with a
+:class:`ValueError` naming the source file and the offending segment, rather
+than silently skipped.
+"""
+
+from collections.abc import Sequence
+from os import PathLike
+from typing import Any, NamedTuple, TypeAlias
+
+import numpy as np
+import pandas as pd
+from numpy.typing import NDArray
+
+from imod.formats.isg.isg import ISG, RivISD2, read
+from imod.formats.isg.utils import record_index
+from imod.formats.isg.views import BaseCrossSection2D, CrossSection1D
+
+
+class SegmentGeometry(NamedTuple):
+    """
+    Flattened segment polylines.
+
+    Parameters
+    ----------
+    xy: np.ndarray
+        Shape ``(nvertex, 2)``. Vertex x, y coordinates of all segments,
+        concatenated in segment order.
+    seg_offsets: np.ndarray
+        Shape ``(nseg + 1,)``, dtype int64. Segment ``k`` owns vertices
+        ``xy[seg_offsets[k]:seg_offsets[k + 1]]``.
+    seg_length: np.ndarray
+        Shape ``(nseg,)``. Total length of each segment.
+    vertex_chainage: np.ndarray
+        Shape ``(nvertex,)``. Cumulative distance along the segment from its
+        first vertex (0.0 at each segment's first vertex).
+    """
+
+    xy: NDArray[np.float64]
+    seg_offsets: NDArray[np.int64]
+    seg_length: NDArray[np.float64]
+    vertex_chainage: NDArray[np.float64]
+
+
+class Sections1D(NamedTuple):
+    """
+    Flattened 1-D cross-sections.
+
+    Parameters
+    ----------
+    segment: np.ndarray
+        Shape ``(nsection,)``, dtype int64. Owning segment index (0-based).
+    chainage: np.ndarray
+        Shape ``(nsection,)``. Distance along each owning segment.
+    offsets: np.ndarray
+        Shape ``(nsection + 1,)``, dtype int64. Section ``j`` owns profile
+        points in ``offsets[j]:offsets[j + 1]``.
+    distance: np.ndarray
+        Shape ``(npoint,)``. Across-profile distance, with left negative.
+    level: np.ndarray
+        Shape ``(npoint,)``. Bottom level of each profile point.
+    """
+
+    segment: NDArray[np.int64]
+    chainage: NDArray[np.float64]
+    offsets: NDArray[np.int64]
+    distance: NDArray[np.float64]
+    level: NDArray[np.float64]
+
+
+class Sections2D(NamedTuple):
+    """
+    Flattened 2-D cross-section pixel grids.
+
+    Parameters
+    ----------
+    segment: np.ndarray
+        Shape ``(nsection,)``, dtype int64. Owning segment index (0-based).
+    chainage: np.ndarray
+        Shape ``(nsection,)``. Distance along each owning segment.
+    offsets: np.ndarray
+        Shape ``(nsection + 1,)``, dtype int64. Section ``j`` owns pixels in
+        ``offsets[j]:offsets[j + 1]``.
+    pixel_x: np.ndarray
+        Shape ``(npixel,)``. Pixel centre x-coordinate.
+    pixel_y: np.ndarray
+        Shape ``(npixel,)``. Pixel centre y-coordinate.
+    pixel_z: np.ndarray
+        Shape ``(npixel,)``. Pixel bottom elevation.
+    pixel_zp: np.ndarray
+        Shape ``(npixel,)``. Signed Zp; 0 if unavailable (a
+        :class:`~imod.formats.isg.CrossSection2D` without packed levels).
+    cell_dx: np.ndarray
+        Shape ``(nsection,)``. Pixel width ``|DX|`` of each section.
+    cell_dy: np.ndarray
+        Shape ``(nsection,)``. Pixel height ``|DY|`` of each section.
+    href: np.ndarray
+        Shape ``(nsection,)``. Reference height HREF of each section.
+    """
+
+    segment: NDArray[np.int64]
+    chainage: NDArray[np.float64]
+    offsets: NDArray[np.int64]
+    pixel_x: NDArray[np.float64]
+    pixel_y: NDArray[np.float64]
+    pixel_z: NDArray[np.float64]
+    pixel_zp: NDArray[np.float64]
+    cell_dx: NDArray[np.float64]
+    cell_dy: NDArray[np.float64]
+    href: NDArray[np.float64]
+
+
+SectionData: TypeAlias = Sections1D | Sections2D
+
+
+class CalcPointSeries(NamedTuple):
+    """
+    Flattened, validated, time-sorted calculation-point series.
+
+    Parameters
+    ----------
+    segment: np.ndarray
+        Shape ``(ncalc,)``, dtype int64. Owning segment index (0-based).
+    chainage: np.ndarray
+        Shape ``(ncalc,)``. Distance along the owning segment.
+    offsets: np.ndarray
+        Shape ``(ncalc + 1,)``, dtype int64. Calculation point ``i`` owns
+        records ``offsets[i]:offsets[i + 1]``, sorted by time.
+    time: np.ndarray
+        Shape ``(nrecord,)``, dtype datetime64[ns].
+    stage: np.ndarray
+        Shape ``(nrecord,)``. Water level (WLVL).
+    bottom: np.ndarray
+        Shape ``(nrecord,)``. Bottom level (BTML).
+    resistance: np.ndarray
+        Shape ``(nrecord,)``. Riverbed resistance (RESIS), strictly positive.
+    factor: np.ndarray
+        Shape ``(nrecord,)``. Infiltration factor (INFF), in ``[0, 1]``.
+    """
+
+    segment: NDArray[np.int64]
+    chainage: NDArray[np.float64]
+    offsets: NDArray[np.int64]
+    time: NDArray[np.datetime64]
+    stage: NDArray[np.float64]
+    bottom: NDArray[np.float64]
+    resistance: NDArray[np.float64]
+    factor: NDArray[np.float64]
+
+
+class StructureSeries(NamedTuple):
+    """
+    Flattened, validated, time-sorted structure (weir) series.
+
+    Parameters
+    ----------
+    segment: np.ndarray
+        Shape ``(nstructure,)``, dtype int64. Owning segment index
+        (0-based).
+    chainage: np.ndarray
+        Shape ``(nstructure,)``. Distance along the owning segment.
+    offsets: np.ndarray
+        Shape ``(nstructure + 1,)``, dtype int64. Structure ``i`` owns
+        records ``offsets[i]:offsets[i + 1]``, sorted by time.
+    time: np.ndarray
+        Shape ``(nrecord,)``, dtype datetime64[ns].
+    stage_up: np.ndarray
+        Shape ``(nrecord,)``. Upstream water level (WLVL_UP).
+    stage_down: np.ndarray
+        Shape ``(nrecord,)``. Downstream water level (WLVL_DWN).
+    """
+
+    segment: NDArray[np.int64]
+    chainage: NDArray[np.float64]
+    offsets: NDArray[np.int64]
+    time: NDArray[np.datetime64]
+    stage_up: NDArray[np.float64]
+    stage_down: NDArray[np.float64]
+
+
+class PackedNetwork(NamedTuple):
+    """
+    A validated, packed ISG river network, ready for time-averaging and
+    sampling by later processing steps.
+
+    Parameters
+    ----------
+    geometry: SegmentGeometry
+        Segment polylines, lengths and vertex chainage.
+    sections: SectionData
+        1-D profiles or 2-D pixel grids.
+    calc_points: CalcPointSeries
+        Calculation-point stage, bottom, resistance and infiltration-factor
+        series.
+    structures: StructureSeries
+        Structure (weir) upstream/downstream stage series.
+    """
+
+    geometry: SegmentGeometry
+    sections: SectionData
+    calc_points: CalcPointSeries
+    structures: StructureSeries
+
+
+def load_isg(isg: "ISG[Any] | str | PathLike[str]") -> "ISG[Any]":
+    """
+    Return ``isg`` as a loaded :class:`~imod.formats.isg.ISG`.
+
+    Parameters
+    ----------
+    isg: ISG, str, or PathLike[str]
+        An already loaded ISG, or a path read with
+        :func:`imod.formats.isg.read`. An already loaded ISG is returned
+        unchanged, avoiding rereading projectfile data.
+
+    Returns
+    -------
+    ISG
+    """
+    if isinstance(isg, (str, PathLike)):
+        return read(isg)
+    return isg
+
+
+def _source(isg: "ISG[Any]") -> str:
+    """A human-readable identifier of the ISG's source, for error messages."""
+    return str(isg.filepath) if isg.filepath is not None else "<in-memory ISG>"
+
+
+def _segment_label(isg: "ISG[Any]", k: int) -> str:
+    """A human-readable identifier of segment ``k``, for error messages."""
+    return f"segment {k} ({str(isg.label[k])!r})"
+
+
+def _offsets(counts: Sequence[int] | NDArray[np.int64]) -> NDArray[np.int64]:
+    """Build CSR-style offsets from item counts."""
+    return np.concatenate(
+        (np.zeros(1, dtype=np.int64), np.cumsum(counts, dtype=np.int64))
+    )
+
+
+def _check_segment_coverage(
+    isg: "ISG[Any]", kind: str, segment: NDArray[np.int64]
+) -> None:
+    """Reject networks missing a required record on any segment."""
+    counts = np.bincount(segment, minlength=len(isg))
+    missing = np.flatnonzero(counts == 0)
+    if missing.size:
+        names = ", ".join(_segment_label(isg, int(k)) for k in missing)
+        raise ValueError(f"{_source(isg)}: missing {kind} for {names}.")
+
+
+def _validate_series(
+    source: str,
+    label: str,
+    kind: str,
+    times: NDArray[np.datetime64],
+    **values: NDArray[np.float64],
+) -> NDArray[np.intp]:
+    """
+    Validate a calculation-point or structure series and return the order
+    that sorts it by time.
+
+    Rejects missing/NaT timestamps, ambiguous duplicate timestamps,
+    non-finite values, non-positive ``resistance`` and ``factor`` values
+    outside ``[0, 1]``.
+    """
+    if times.size == 0 or np.any(pd.isna(times)):
+        raise ValueError(
+            f"{source}: {label} has a missing or invalid {kind} timestamp."
+        )
+    order = np.argsort(times, kind="stable")
+    sorted_times = times[order]
+    if sorted_times.size > 1 and np.any(
+        np.diff(sorted_times) == np.timedelta64(0, "ns")
+    ):
+        raise ValueError(
+            f"{source}: {label} has ambiguous duplicate timestamps in its "
+            f"{kind} series."
+        )
+    for name, value in values.items():
+        if not np.all(np.isfinite(value)):
+            raise ValueError(
+                f"{source}: {label} has non-finite {name!r} values in its "
+                f"{kind} series."
+            )
+    if "resistance" in values and np.any(values["resistance"] <= 0.0):
+        raise ValueError(
+            f"{source}: {label} has non-positive resistance values in its "
+            f"{kind} series."
+        )
+    if "factor" in values and np.any(
+        (values["factor"] < 0.0) | (values["factor"] > 1.0)
+    ):
+        raise ValueError(
+            f"{source}: {label} has infiltration factor values outside "
+            f"[0, 1] in its {kind} series."
+        )
+    return order
+
+
+def _pack_series(
+    isg: "ISG[Any]",
+    kind: str,
+    segment: NDArray[np.int64],
+    all_times: NDArray[np.datetime64],
+    values: dict[str, NDArray[np.float64]],
+    first: NDArray[np.int64],
+    count: NDArray[np.int64],
+) -> tuple[
+    NDArray[np.datetime64],
+    NDArray[np.int64],
+    dict[str, NDArray[np.float64]],
+]:
+    """Sort and validate a variable-length time series for each station."""
+    source = _source(isg)
+    times_parts: list[NDArray[np.datetime64]] = []
+    value_parts: dict[str, list[NDArray[np.float64]]] = {name: [] for name in values}
+    record_counts: list[int] = []
+
+    for i in range(segment.size):
+        start, stop = int(first[i]), int(first[i] + count[i])
+        times = all_times[start:stop]
+        station_values = {name: value[start:stop] for name, value in values.items()}
+        order = _validate_series(
+            source,
+            _segment_label(isg, int(segment[i])),
+            kind,
+            times,
+            **station_values,
+        )
+        times_parts.append(times[order])
+        for name, value in station_values.items():
+            value_parts[name].append(value[order])
+        record_counts.append(times.size)
+
+    time = (
+        np.concatenate(times_parts)
+        if times_parts
+        else np.empty(0, dtype="datetime64[ns]")
+    )
+    packed_values = {
+        name: np.concatenate(parts) if parts else np.empty(0, dtype=np.float64)
+        for name, parts in value_parts.items()
+    }
+    return time, _offsets(record_counts), packed_values
+
+
+def _pack_geometry(isg: "ISG[Any]") -> SegmentGeometry:
+    """Pack and validate segment polylines; see :class:`SegmentGeometry`."""
+    source = _source(isg)
+    nseg_count = len(isg)
+    index = record_index(isg.iseg, isg.nseg)
+    xy = np.stack(
+        [
+            np.asarray(isg.isp.x[index], dtype=np.float64),
+            np.asarray(isg.isp.y[index], dtype=np.float64),
+        ],
+        axis=1,
+    )
+    seg_offsets = _offsets(np.asarray(isg.nseg, dtype=np.int64))
+    seg_length = np.empty(nseg_count, dtype=np.float64)
+    vertex_chainage = np.empty(xy.shape[0], dtype=np.float64)
+    for k in range(nseg_count):
+        start, stop = int(seg_offsets[k]), int(seg_offsets[k + 1])
+        vertices = xy[start:stop]
+        if vertices.shape[0] < 2:
+            raise ValueError(
+                f"{source}: {_segment_label(isg, k)} has fewer than two "
+                f"vertices ({vertices.shape[0]}); malformed geometry."
+            )
+        if not np.all(np.isfinite(vertices)):
+            raise ValueError(
+                f"{source}: {_segment_label(isg, k)} has non-finite "
+                "coordinates; malformed geometry."
+            )
+        segment_dxy = np.diff(vertices, axis=0)
+        segment_steps = np.hypot(segment_dxy[:, 0], segment_dxy[:, 1])
+        cumulative = np.concatenate(([0.0], np.cumsum(segment_steps)))
+        vertex_chainage[start:stop] = cumulative
+        length = float(cumulative[-1])
+        if not np.isfinite(length) or length <= 0.0:
+            raise ValueError(
+                f"{source}: {_segment_label(isg, k)} has zero length; "
+                "malformed geometry."
+            )
+        seg_length[k] = length
+    return SegmentGeometry(
+        xy=xy,
+        seg_offsets=seg_offsets,
+        seg_length=seg_length,
+        vertex_chainage=vertex_chainage,
+    )
+
+
+def _pack_sections(isg: "ISG[Any]") -> SectionData:
+    """Pack and validate cross-sections; see :class:`Sections1D` and
+    :class:`Sections2D`.
+    """
+    source = _source(isg)
+    n = np.asarray(isg.isc1.n, dtype=np.int64)
+    is_1d = n > 0
+    is_2d = n < 0
+    if is_1d.any() and is_2d.any():
+        raise ValueError(
+            f"{source}: network mixes 1-D and 2-D cross-section profiles; "
+            "a network must use only one profile kind."
+        )
+
+    segment = isg.segment("isc1") - 1
+    _check_segment_coverage(isg, "cross-sections", segment)
+
+    cross_sections = isg.cross_sections()
+    chainage = np.asarray(isg.isc1.dist, dtype=np.float64)
+
+    if is_1d.any():
+        distances, levels, counts_per_section = [], [], []
+        for i, section in enumerate(cross_sections):
+            if not isinstance(section, CrossSection1D):
+                raise ValueError(
+                    f"{source}: {_segment_label(isg, int(segment[i]))} is "
+                    "not a 1-D cross-section, despite its positive point count."
+                )
+            d = np.asarray(section.distance, dtype=np.float64)
+            b = np.asarray(section.bottom, dtype=np.float64)
+            if d.size < 1 or not np.all(np.isfinite(d)) or not np.all(np.isfinite(b)):
+                raise ValueError(
+                    f"{source}: {_segment_label(isg, int(segment[i]))} has "
+                    "invalid or non-finite 1-D profile data."
+                )
+            distances.append(d)
+            levels.append(b)
+            counts_per_section.append(d.size)
+        return Sections1D(
+            segment=segment,
+            chainage=chainage,
+            offsets=_offsets(counts_per_section),
+            distance=np.concatenate(distances),
+            level=np.concatenate(levels),
+        )
+
+    pixel_x_parts, pixel_y_parts, pixel_z_parts, pixel_zp_parts = [], [], [], []
+    cell_dx = np.empty(len(cross_sections), dtype=np.float64)
+    cell_dy = np.empty(len(cross_sections), dtype=np.float64)
+    href = np.empty(len(cross_sections), dtype=np.float64)
+    counts_per_section = []
+    for i, section in enumerate(cross_sections):
+        if not isinstance(section, BaseCrossSection2D):
+            raise ValueError(
+                f"{source}: {_segment_label(isg, int(segment[i]))} is not a "
+                "2-D cross-section, despite its negative point count."
+            )
+        x = np.asarray(section.x, dtype=np.float64)
+        y = np.asarray(section.y, dtype=np.float64)
+        z = np.asarray(section.bottom(), dtype=np.float64)
+        zp = np.asarray(getattr(section, "zp", np.zeros_like(x)), dtype=np.float64)
+        dx, dy = abs(float(section.dx)), abs(float(section.dy))
+        if (
+            x.size < 1
+            or not np.all(np.isfinite(x))
+            or not np.all(np.isfinite(y))
+            or not np.all(np.isfinite(z))
+            or not np.isfinite(dx)
+            or not np.isfinite(dy)
+            or dx <= 0.0
+            or dy <= 0.0
+        ):
+            raise ValueError(
+                f"{source}: {_segment_label(isg, int(segment[i]))} has "
+                "invalid or non-finite 2-D pixel data."
+            )
+        pixel_x_parts.append(x)
+        pixel_y_parts.append(y)
+        pixel_z_parts.append(z)
+        pixel_zp_parts.append(zp)
+        cell_dx[i] = dx
+        cell_dy[i] = dy
+        href[i] = float(section.href)
+        counts_per_section.append(x.size)
+    return Sections2D(
+        segment=segment,
+        chainage=chainage,
+        offsets=_offsets(counts_per_section),
+        pixel_x=np.concatenate(pixel_x_parts),
+        pixel_y=np.concatenate(pixel_y_parts),
+        pixel_z=np.concatenate(pixel_z_parts),
+        pixel_zp=np.concatenate(pixel_zp_parts),
+        cell_dx=cell_dx,
+        cell_dy=cell_dy,
+        href=href,
+    )
+
+
+def _pack_calc_points(isg: "ISG[Any]") -> CalcPointSeries:
+    """Pack and validate calculation-point series; see :class:`CalcPointSeries`."""
+    source = _source(isg)
+    if not isinstance(isg.isd2, RivISD2):
+        raise ValueError(
+            f"{source}: pack_network only supports RIV-style ISGs (ASFR=0); "
+            f"got ASFR={int(isg.asfr)} (SFR)."
+        )
+
+    segment = isg.segment("isd1") - 1
+    _check_segment_coverage(isg, "calculation points", segment)
+
+    chainage = np.asarray(isg.isd1.dist, dtype=np.float64)
+    all_times = isg.isd2.time().to_numpy()
+    values = {
+        "stage": np.asarray(isg.isd2.wlvl, dtype=np.float64),
+        "bottom": np.asarray(isg.isd2.btml, dtype=np.float64),
+        "resistance": np.asarray(isg.isd2.resis, dtype=np.float64),
+        "factor": np.asarray(isg.isd2.inff, dtype=np.float64),
+    }
+    first = np.asarray(isg.isd1.iref, dtype=np.int64) - 1
+    count = np.asarray(isg.isd1.n, dtype=np.int64)
+    time, offsets, packed = _pack_series(
+        isg, "calculation point", segment, all_times, values, first, count
+    )
+
+    return CalcPointSeries(
+        segment=segment,
+        chainage=chainage,
+        offsets=offsets,
+        time=time,
+        stage=packed["stage"],
+        bottom=packed["bottom"],
+        resistance=packed["resistance"],
+        factor=packed["factor"],
+    )
+
+
+def _pack_structures(isg: "ISG[Any]") -> StructureSeries:
+    """Pack and validate structure series; see :class:`StructureSeries`."""
+    segment = isg.segment("ist1") - 1
+    chainage = np.asarray(isg.ist1.dist, dtype=np.float64)
+    all_times = isg.ist2.time().to_numpy()
+    values = {
+        "stage_up": np.asarray(isg.ist2.wlvl_up, dtype=np.float64),
+        "stage_down": np.asarray(isg.ist2.wlvl_dwn, dtype=np.float64),
+    }
+    first = np.asarray(isg.ist1.iref, dtype=np.int64) - 1
+    count = np.asarray(isg.ist1.n, dtype=np.int64)
+    time, offsets, packed = _pack_series(
+        isg, "structure", segment, all_times, values, first, count
+    )
+    return StructureSeries(
+        segment=segment,
+        chainage=chainage,
+        offsets=offsets,
+        time=time,
+        stage_up=packed["stage_up"],
+        stage_down=packed["stage_down"],
+    )
+
+
+def _validate_chainage_uniqueness(
+    isg: "ISG[Any]", calc_points: CalcPointSeries, structures: StructureSeries
+) -> None:
+    """
+    Reject two structures, or two calculation points, sharing a chainage on
+    the same segment.
+
+    Forcing stations at equal chainage are interpreted as the upstream and
+    downstream stations of a structure (see
+    :func:`~imod.common.utilities.isg.forcing.build_forcing`), so a second
+    structure or calculation point at the same chainage would silently be
+    treated as a stage step. A structure may share its chainage with a
+    calculation point.
+    """
+    source = _source(isg)
+    for kind, segment_of, chainage in (
+        ("structure", structures.segment, structures.chainage),
+        ("calculation point", calc_points.segment, calc_points.chainage),
+    ):
+        order = np.lexsort((chainage, segment_of))
+        seg_sorted = segment_of[order]
+        s_sorted = chainage[order]
+        duplicate = (seg_sorted[1:] == seg_sorted[:-1]) & (
+            s_sorted[1:] == s_sorted[:-1]
+        )
+        if duplicate.any():
+            segment = int(seg_sorted[1:][duplicate][0])
+            raise ValueError(
+                f"{source}: {_segment_label(isg, segment)} has more than one "
+                f"{kind} at chainage {float(s_sorted[1:][duplicate][0])}."
+            )
+
+
+def pack_network(isg: "ISG[Any]") -> PackedNetwork:
+    """
+    Validate an ISG river network and pack it into typed arrays.
+
+    Every segment must have at least one cross-section and one calculation
+    point. Calculation-point and structure series are sorted by time and
+    validated: timestamps must be finite and unambiguous (no duplicates),
+    values must be finite, resistance must be strictly positive and the
+    infiltration factor must lie in ``[0, 1]``. A network mixing 1-D and 2-D
+    cross-section profiles, or malformed segment geometry (fewer than two
+    vertices, non-finite coordinates, or zero length), is rejected. Two
+    structures, or two calculation points, at the same chainage on the same
+    segment are rejected, since forcing interpolation (see
+    :mod:`imod.common.utilities.isg.forcing`) treats stations at equal
+    chainage as a structure's stage step. A structure may share its chainage
+    with a calculation point.
+
+    Parameters
+    ----------
+    isg: ISG
+        The ISG network to validate and pack, as returned by
+        :func:`load_isg`.
+
+    Returns
+    -------
+    PackedNetwork
+
+    Raises
+    ------
+    ValueError
+        If the network fails any of the validation rules above. Messages
+        name the source file (if known) and the offending segment.
+    """
+    geometry = _pack_geometry(isg)
+    sections = _pack_sections(isg)
+    calc_points = _pack_calc_points(isg)
+    structures = _pack_structures(isg)
+    _validate_chainage_uniqueness(isg, calc_points, structures)
+    return PackedNetwork(
+        geometry=geometry,
+        sections=sections,
+        calc_points=calc_points,
+        structures=structures,
+    )

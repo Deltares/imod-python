@@ -1,5 +1,7 @@
+from collections.abc import Sequence
 from datetime import datetime
-from typing import Any, Optional, cast
+from os import PathLike
+from typing import TYPE_CHECKING, Any, Optional, cast
 
 import numpy as np
 import xarray as xr
@@ -20,6 +22,7 @@ from imod.mf6.utilities.imod5_converter import regrid_imod5_pkg_data
 from imod.mf6.utilities.package import set_repeat_stress_if_available
 from imod.mf6.validation import BOUNDARY_DIMS_SCHEMA, CONC_DIMS_SCHEMA
 from imod.prepare.cleanup import AlignLevelsMode, align_interface_levels, cleanup_riv
+from imod.prepare.isg import rasterize_isg
 from imod.prepare.topsystem.allocation import (
     ALLOCATION_OPTION,
     allocate_riv_cells,
@@ -54,6 +57,9 @@ from imod.typing.grid import (
 from imod.util.regrid import (
     RegridderWeightsCache,
 )
+
+if TYPE_CHECKING:
+    from imod.formats.isg import ISG
 
 
 def mask_package__drop_if_empty(
@@ -326,6 +332,7 @@ class River(TopSystemBoundaryCondition, IRegridPackage):
         allocation_option: ALLOCATION_OPTION,
         distributing_option: DISTRIBUTING_OPTION,
         drop_empty_layers: bool = True,
+        mask_inactive: bool = False,
     ) -> tuple[GridDataDict, GridDataDict]:
         """
         Allocate and distribute planar data for given discretization and npf
@@ -354,6 +361,10 @@ class River(TopSystemBoundaryCondition, IRegridPackage):
             as regridding, clipping and splitting. If no cells are allocated in any
             layer, nothing is dropped and the full layer range is returned, as a layer
             dimension of size 0 is not valid.
+        mask_inactive: bool, default False
+            If True, do not allocate cells that are inactive (``idomain <= 0``),
+            so that conductance is only distributed over active cells. Some
+            allocation options ignore the active domain otherwise.
 
         Returns
         -------
@@ -382,6 +393,10 @@ class River(TopSystemBoundaryCondition, IRegridPackage):
             planar_data["bottom_elevation"],
             drop_empty_layers=False,  # Keep full layer range, drop empty layers below
         )
+        if mask_inactive:
+            riv_allocated = riv_allocated & (idomain > 0)
+            if drn_allocated is not None:
+                drn_allocated = drn_allocated & (idomain > 0)
         drn_is_allocated = drn_allocated is not None
         # Distribution of conductances
         allocated_for_distribution = (
@@ -509,43 +524,13 @@ class River(TopSystemBoundaryCondition, IRegridPackage):
         regridded_riv_pkg_data = regrid_imod5_pkg_data(
             cls, data, target_dis, regridder_types, regrid_cache
         )
-        regridded_riv_pkg_data = broadcast_and_mask_arrays(regridded_riv_pkg_data)
-        # Pop infiltration_factor to avoid unnecessarily allocating and
-        # distributing it.
-        infiltration_factor = regridded_riv_pkg_data.pop("infiltration_factor")
-        # Allocate and distribute planar data if the grid is planar
-        is_planar_xy = is_planar_grid(regridded_riv_pkg_data["conductance"])
-        allocation_drn_data: GridDataDict = {}
-        if is_planar_xy:
-            # allocate and distribute planar data
-            allocation_riv_data, allocation_drn_data = (
-                cls._allocate_and_distribute_planar_data(
-                    regridded_riv_pkg_data,
-                    target_dis,
-                    target_npf,
-                    allocation_option,
-                    distributing_option,
-                )
-            )
-            regridded_riv_pkg_data.update(allocation_riv_data)
-            infiltration_factor = infiltration_factor.isel(
-                {"layer": 0}, drop=True, missing_dims="ignore"
-            )
-        regridded_riv_pkg_data["bottom_elevation"] = enforce_dim_order(
-            regridded_riv_pkg_data["bottom_elevation"]
+        optional_riv_pkg, optional_drn_pkg = cls._create_river_and_drainage(
+            regridded_riv_pkg_data,
+            target_dis,
+            target_npf,
+            allocation_option,
+            distributing_option,
         )
-        # Create packages
-        regridded_riv_pkg_data, infiltration_drn_data = _separate_infiltration_data(
-            regridded_riv_pkg_data, infiltration_factor
-        )
-        riv_pkg = cls(**cast(dict[str, Any], regridded_riv_pkg_data), validate=True)
-        drn_pkg = _create_drain_from_leftover_riv_imod5_data(
-            allocation_drn_data,
-            infiltration_drn_data,
-        )
-        # Mask the river and drainage packages to drop empty data.
-        optional_riv_pkg = mask_package__drop_if_empty(riv_pkg)
-        optional_drn_pkg = mask_package__drop_if_empty(drn_pkg)
 
         # Account for periods with repeat stresses.
         repeat = period_data.get(key)
@@ -553,11 +538,238 @@ class River(TopSystemBoundaryCondition, IRegridPackage):
         set_repeat_stress_if_available(repeat, time_min, time_max, optional_drn_pkg)
         # Clip the river package to the time range of the simulation and ensure
         # time is forward filled.
-        optional_riv_pkg = clip_time_if_package(optional_riv_pkg, time_min, time_max)
-        optional_drn_pkg = clip_time_if_package(optional_drn_pkg, time_min, time_max)
+        clipped_riv_pkg = clip_time_if_package(optional_riv_pkg, time_min, time_max)
+        clipped_drn_pkg = clip_time_if_package(optional_drn_pkg, time_min, time_max)
 
         # Cast for mypy checks
-        optional_riv_pkg = cast(River | None, optional_riv_pkg)
-        optional_drn_pkg = cast(Drainage | None, optional_drn_pkg)
+        return (
+            cast(River | None, clipped_riv_pkg),
+            cast(Drainage | None, clipped_drn_pkg),
+        )
 
-        return (optional_riv_pkg, optional_drn_pkg)
+    @classmethod
+    def _create_river_and_drainage(
+        cls,
+        riv_pkg_data: GridDataDict,
+        target_dis: StructuredDiscretization,
+        target_npf: NodePropertyFlow,
+        allocation_option: ALLOCATION_OPTION,
+        distributing_option: DISTRIBUTING_OPTION,
+        mask_inactive: bool = False,
+    ) -> tuple[Optional["River"], Drainage | None]:
+        """
+        Create a River and Drainage package from conductance, stage,
+        bottom_elevation and infiltration_factor on the grid of
+        ``target_dis``.
+
+        The grids are broadcast to a common shape and masked where any of them
+        is NaN. Planar data (see :func:`imod.typing.grid.is_planar_grid`) is
+        allocated and distributed over the layers, layered data is used as is.
+        The infiltration factor is accounted for by splitting the conductance
+        over the River and an extra Drainage package at river stage. Empty
+        packages are returned as None. If ``mask_inactive`` is True, inactive
+        cells are not allocated (see
+        :meth:`River._allocate_and_distribute_planar_data`).
+        """
+        riv_pkg_data = broadcast_and_mask_arrays(riv_pkg_data)
+        # Pop infiltration_factor to avoid unnecessarily allocating and
+        # distributing it.
+        infiltration_factor = riv_pkg_data.pop("infiltration_factor")
+        # Allocate and distribute planar data if the grid is planar
+        is_planar_xy = is_planar_grid(riv_pkg_data["conductance"])
+        allocation_drn_data: GridDataDict = {}
+        if is_planar_xy:
+            # allocate and distribute planar data
+            allocation_riv_data, allocation_drn_data = (
+                cls._allocate_and_distribute_planar_data(
+                    riv_pkg_data,
+                    target_dis,
+                    target_npf,
+                    allocation_option,
+                    distributing_option,
+                    mask_inactive=mask_inactive,
+                )
+            )
+            riv_pkg_data.update(allocation_riv_data)
+            infiltration_factor = infiltration_factor.isel(
+                {"layer": 0}, drop=True, missing_dims="ignore"
+            )
+        riv_pkg_data["bottom_elevation"] = enforce_dim_order(
+            riv_pkg_data["bottom_elevation"]
+        )
+        # Create packages
+        riv_pkg_data, infiltration_drn_data = _separate_infiltration_data(
+            riv_pkg_data, infiltration_factor
+        )
+        riv_pkg = cls(**cast(dict[str, Any], riv_pkg_data), validate=True)
+        drn_pkg = _create_drain_from_leftover_riv_imod5_data(
+            allocation_drn_data,
+            infiltration_drn_data,
+        )
+        # Mask the river and drainage packages to drop empty data.
+        optional_riv_pkg = mask_package__drop_if_empty(riv_pkg)
+        optional_drn_pkg = mask_package__drop_if_empty(drn_pkg)
+        return (
+            cast(River | None, optional_riv_pkg),
+            cast(Drainage | None, optional_drn_pkg),
+        )
+
+    @classmethod
+    def from_imod5_isg(
+        cls,
+        isg: "ISG[Any] | str | PathLike[str]",
+        target_dis: StructuredDiscretization,
+        target_npf: NodePropertyFlow,
+        times: Sequence[datetime],
+        allocation_option: ALLOCATION_OPTION,
+        distributing_option: DISTRIBUTING_OPTION,
+        *,
+        layer: int = 0,
+        resolution: float = 0.5,
+    ) -> tuple[Optional["River"], Drainage | None]:
+        """
+        Construct a River and Drainage package from an iMOD5 ISG river
+        network.
+
+        The network is rasterized with :func:`imod.prepare.rasterize_isg`
+        directly onto the horizontal grid of ``target_dis``; the results are
+        not regridded. The rasterized conductance, stage and infiltration
+        factor are averaged per period; the static minimum wet bottom
+        elevation of a cell is used for every period in which the cell is wet.
+        Stage, conductance and bottom elevation share one nodata mask per
+        cell and period: dry cell-periods and inactive cells (``idomain <=
+        0``) are NaN.
+
+        Parameters
+        ----------
+        isg: imod.formats.isg.ISG, str or PathLike
+            Loaded ISG, or path to an ISG file which is read with
+            :func:`imod.formats.isg.read`.
+        target_dis: StructuredDiscretization
+            Model discretization; its horizontal grid is the rasterization
+            target and its idomain defines the active domain. Other
+            discretizations, such as :class:`imod.mf6.VerticesDiscretization`,
+            are not supported.
+        target_npf: NodePropertyFlow
+            Node property flow package, used to distribute conductance over
+            layers.
+        times: sequence of datetime
+            At least two strictly increasing period edges. The packages get
+            a ``time`` coordinate ``times[:-1]``, each value representing the
+            half-open period ``[times[i], times[i+1])``.
+        allocation_option: ALLOCATION_OPTION
+            Allocation option, used if ``layer`` is 0.
+            ``ALLOCATION_OPTION.stage_to_riv_bot_drn_above`` additionally
+            allocates drainage cells above the river stage.
+        distributing_option: DISTRIBUTING_OPTION
+            Distributing option, used if ``layer`` is 0 or negative.
+        layer: int, default 0
+            Target layer.
+
+            * Positive: the label of the layer in ``target_dis`` to assign all
+              cells to. Conductance is not distributed.
+            * Zero: allocate cells over layers with ``allocation_option`` and
+              distribute conductance with ``distributing_option``.
+            * Negative: allocate cells to the first active layer, as for a
+              negative layer in iMOD5 data
+              (``ALLOCATION_OPTION.at_first_active``).
+        resolution: float, default 0.5
+            Horizontal sample spacing in model length units for 1-D profiles,
+            see :func:`imod.prepare.rasterize_isg`.
+
+        Returns
+        -------
+        tuple of (River or None, Drainage or None)
+            MODFLOW 6 RIV has no infiltration factor. For total conductance
+            ``C`` and infiltration factor ``f``, the River package gets
+            conductance ``f * C`` and the Drainage package conductance ``(1 -
+            f) * C`` with the river stage as elevation. The Drainage package
+            furthermore contains drainage cells above the river stage if
+            ``ALLOCATION_OPTION.stage_to_riv_bot_drn_above`` is chosen. A
+            package without any active cell is returned as None, e.g. the
+            River for ``f = 0`` everywhere, the Drainage for ``f = 1``
+            everywhere, or both if the network is dry in every period.
+
+        Raises
+        ------
+        TypeError
+            If ``target_dis`` is not a StructuredDiscretization.
+        ValueError
+            If ``layer`` is not an integer or a positive layer is not a layer
+            label of ``target_dis``; or if the ISG, ``times`` or
+            ``resolution`` are invalid (see :func:`imod.prepare.rasterize_isg`).
+        """
+        cls._validate_isg_target(target_dis, layer)
+        template = target_dis.dataset["idomain"].isel(layer=0, drop=True)
+        planar = rasterize_isg(isg, template, times, resolution=resolution)
+        return cls._from_isg_planar_data(
+            planar,
+            target_dis,
+            target_npf,
+            allocation_option,
+            distributing_option,
+            layer,
+        )
+
+    @staticmethod
+    def _validate_isg_target(target_dis: Any, layer: Any) -> None:
+        if not isinstance(target_dis, StructuredDiscretization):
+            raise TypeError(
+                "target_dis must be a StructuredDiscretization, got "
+                f"{type(target_dis).__name__}"
+            )
+        if isinstance(layer, bool) or not isinstance(layer, (int, np.integer)):
+            raise ValueError(f"layer must be an integer, got {layer!r}")
+        if layer > 0 and layer not in target_dis.dataset["layer"].to_numpy():
+            raise ValueError(
+                f"layer {layer} is not a layer of target_dis, which has layers "
+                f"{target_dis.dataset['layer'].to_numpy().tolist()}"
+            )
+
+    @classmethod
+    def _from_isg_planar_data(
+        cls,
+        planar: xr.Dataset,
+        target_dis: StructuredDiscretization,
+        target_npf: NodePropertyFlow,
+        allocation_option: ALLOCATION_OPTION,
+        distributing_option: DISTRIBUTING_OPTION,
+        layer: int,
+    ) -> tuple[Optional["River"], Drainage | None]:
+        """
+        Create a River and Drainage package from rasterized ISG data.
+
+        ``planar`` is a :func:`imod.prepare.rasterize_isg`-style Dataset on the
+        horizontal grid of ``target_dis``: ``conductance``, ``stage`` and
+        ``infiltration_factor`` with dimensions (time, y, x), NaN where dry,
+        and a static ``bottom_elevation`` with dimensions (y, x). See
+        :meth:`River.from_imod5_isg` for the meaning of ``layer`` and the
+        returned packages.
+        """
+        cls._validate_isg_target(target_dis, layer)
+        idomain = target_dis.dataset["idomain"]
+        varnames = ["conductance", "stage", "bottom_elevation", "infiltration_factor"]
+        # Drop a scalar layer coordinate inherited from the target grid.
+        data = {
+            name: planar[name].drop_vars("layer", errors="ignore") for name in varnames
+        }
+        data["conductance"] = data["conductance"].where(data["conductance"] > 0)
+        if layer > 0:
+            active = idomain.sel(layer=[layer]) > 0
+            data = {
+                name: enforce_dim_order(grid.where(active))
+                for name, grid in data.items()
+            }
+            data["bottom_elevation"] = rise_bottom_elevation_if_needed(
+                data["bottom_elevation"], target_dis.dataset["bottom"]
+            )
+        elif layer < 0:
+            allocation_option = ALLOCATION_OPTION.at_first_active
+        return cls._create_river_and_drainage(
+            data,
+            target_dis,
+            target_npf,
+            allocation_option,
+            distributing_option,
+            mask_inactive=True,
+        )

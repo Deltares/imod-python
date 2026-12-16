@@ -38,6 +38,12 @@ from .fixtures.imod5_well_data import (
     well_simple_import_prj__steady_state,
     well_simple_import_prj__transient,
 )
+from .fixtures.isg_fixtures import (
+    isg_1d_bend,
+    isg_1d_straight,
+    isg_2d_simple,
+    isg_with_structure,
+)
 from .fixtures.mf6_circle_fixture import (
     circle_model,
     circle_model_evt,

@@ -19,6 +19,7 @@ Prepare model input
 
     rasterize
     gdal_rasterize
+    rasterize_isg
     celltable
     rasterize_celltable
 
