@@ -4,6 +4,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import dask.array
 import numpy as np
 import pytest
 import xarray as xr
@@ -99,6 +100,28 @@ def test_dataset_fields_dims_dtype(isg_1d_straight):
     np.testing.assert_allclose(
         ds["conductance"].sum(("y", "x")).values, 2000.0 * np.sqrt(1.04)
     )
+
+
+def test_lazy_output_on_footprint_cells(isg_1d_straight, monkeypatch):
+    target = make_target(0.0, 1000.0, -500.0, 500.0, 10.0)
+    sizes: list[int] = []
+    empty_sums = isg_module.empty_sums
+
+    def spy(n_period: int, n_cell: int) -> Any:
+        sizes.append(n_cell)
+        return empty_sums(n_period, n_cell)
+
+    monkeypatch.setattr(isg_module, "empty_sums", spy)
+    ds = rasterize_isg(isg_1d_straight, target, TIMES)
+
+    # Sums are only allocated for the 20 wet cells, never for the full grid.
+    assert sizes
+    assert max(sizes) == 20
+    for name in TIME_VARYING:
+        assert isinstance(ds[name].data, dask.array.Array)
+        assert ds[name].chunks == ((1, 1), (target.sizes["y"],), (target.sizes["x"],))
+    assert isinstance(ds["bottom_elevation"].data, np.ndarray)
+    assert int(np.isfinite(ds["conductance"].values[0]).sum()) == 20
 
 
 def test_footprint_and_walls_summed():

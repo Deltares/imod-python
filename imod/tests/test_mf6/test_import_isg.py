@@ -245,7 +245,7 @@ def test_repeat_alias_intervals_rasterized_separately(monkeypatch):
     for package in (riv, drn):
         np.testing.assert_array_equal(package["time"].to_numpy(), edges(times[:-1]))
         assert (package["conductance"].sum(("layer", "y", "x")) > 0).all()
-    stage = riv["stage"].sel(layer=3)
+    stage = riv["stage"].sel(layer=3).compute()
     expected = [9.0, 10.0, 9.0, 9.0]
     for i, value in enumerate(expected):
         wet = stage.isel(time=i).notnull()

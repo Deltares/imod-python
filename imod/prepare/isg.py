@@ -109,7 +109,7 @@ def _slice_rows(rows: RowForcing, periods: slice) -> RowForcing:
 def _scatter(
     total: PartialSums, periods: slice, cells: NDArray[np.int64], part: PartialSums
 ) -> None:
-    """Add compact partial sums for unique ``cells`` into the grid totals."""
+    """Add partial sums for unique (local) ``cells`` of ``total``."""
     if cells.size == 0:
         return
     total.cond[periods, cells] += part.cond
@@ -120,6 +120,29 @@ def _scatter(
         total.fallback_bottom[cells],
         np.broadcast_to(part.fallback_bottom, cells.shape),
     )
+
+
+#: Partial sums of all periods for a set of unique global cells.
+Part = tuple[NDArray[np.int64], PartialSums]
+
+
+def _collect(parts: list[Part], n_period: int) -> Part:
+    """
+    Merge parts on the sorted union of their cells; overlapping cells (e.g.
+    walls and footprint samples) are combined.
+    """
+    if not parts:
+        return np.empty(0, dtype=np.int64), empty_sums(n_period, 0)
+    cells, inverse = np.unique(
+        np.concatenate([part_cells for part_cells, _ in parts]), return_inverse=True
+    )
+    total = empty_sums(n_period, cells.size)
+    offset = 0
+    for part_cells, part in parts:
+        local = inverse[offset : offset + part_cells.size].astype(np.int64)
+        _scatter(total, slice(None), local, part)
+        offset += part_cells.size
+    return cells.astype(np.int64), total
 
 
 def _compact(cell: NDArray[np.int64]) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
@@ -133,8 +156,7 @@ def _rasterize_1d(
     forcing: Forcing,
     grid: GridSpec,
     resolution: float,
-    total: PartialSums,
-) -> None:
+) -> list[Part]:
     n_period = forcing.stage.shape[0]
     # The static geometry is built once per network; spatial chunks only
     # select from it.
@@ -142,10 +164,15 @@ def _rasterize_1d(
     profiles = _build_profiles(net)
     geometry = prepare_1d_footprint(net, grid, resolution, edges, profiles)
     walls = prepare_walls(net, forcing, grid, edges=edges, profiles=profiles)
-    for p0 in range(0, n_period, _PERIOD_CHUNK):
-        periods = slice(p0, min(p0 + _PERIOD_CHUNK, n_period))
-        wall_part = wall_sums(walls, _slice_forcing(forcing, periods))
-        _scatter(total, periods, walls.cells, wall_part)
+    parts: list[Part] = []
+    if walls.cells.size > 0:
+        wall_total = empty_sums(n_period, walls.cells.size)
+        local = np.arange(walls.cells.size)
+        for p0 in range(0, n_period, _PERIOD_CHUNK):
+            periods = slice(p0, min(p0 + _PERIOD_CHUNK, n_period))
+            wall_part = wall_sums(walls, _slice_forcing(forcing, periods))
+            _scatter(wall_total, periods, local, wall_part)
+        parts.append((walls.cells, wall_total))
     for bbox in _spatial_chunks(grid, geometry.n, "1d"):
         samples = sample_1d_footprint(net, grid, resolution, bbox, geometry)
         if samples.cell.size == 0:
@@ -153,36 +180,44 @@ def _rasterize_1d(
         cells, local = _compact(samples.cell)
         samples = Samples._make((local, *samples[1:]))
         weights = sample_weights(samples, forcing)
+        chunk_total = empty_sums(n_period, cells.size)
+        all_cells = np.arange(cells.size)
         for p0 in range(0, n_period, _PERIOD_CHUNK):
             periods = slice(p0, min(p0 + _PERIOD_CHUNK, n_period))
             part = aggregate_periods(
                 samples, _slice_forcing(forcing, periods), cells.size, weights
             )
-            _scatter(total, periods, cells, part)
+            _scatter(chunk_total, periods, all_cells, part)
+        parts.append((cells, chunk_total))
+    return parts
 
 
 def _rasterize_2d(
     net: PackedNetwork,
     forcing: Forcing,
     grid: GridSpec,
-    total: PartialSums,
-) -> None:
+) -> list[Part]:
     n_period = forcing.stage.shape[0]
     # Section forcing needs the centerlines on the whole grid.
     rows = centerline_forcing_2d(net, forcing, grid)
     pixels = prepare_pixels(net, grid)
+    parts: list[Part] = []
     for bbox in _spatial_chunks(grid, 1, "2d"):
         contributions = pixel_contributions(pixel_pieces(net, grid, bbox, pixels))
         if contributions.cell.size == 0:
             continue
         cells, local = _compact(contributions.cell)
         contributions = Contributions._make((local, *contributions[1:]))
+        chunk_total = empty_sums(n_period, cells.size)
+        all_cells = np.arange(cells.size)
         for p0 in range(0, n_period, _PERIOD_CHUNK):
             periods = slice(p0, min(p0 + _PERIOD_CHUNK, n_period))
             part = aggregate_contributions(
                 contributions, _slice_rows(rows, periods), cells.size
             )
-            _scatter(total, periods, cells, part)
+            _scatter(chunk_total, periods, all_cells, part)
+        parts.append((cells, chunk_total))
+    return parts
 
 
 def rasterize_isg(
@@ -262,6 +297,14 @@ def rasterize_isg(
         (including the conductance); cells that are never wet have a NaN
         bottom.
 
+        The three time-varying variables are lazy dask arrays with one chunk
+        per period: only the values of the wet cells are kept in memory, and
+        a period is expanded to the full grid when it is computed (e.g. with
+        ``.compute()``, ``.values`` or when writing). The bottom elevation is
+        a NumPy array. Compute the time-varying variables before indexing
+        with a boolean mask derived from them, e.g.
+        ``where(..., drop=True)``.
+
     Raises
     ------
     ValueError
@@ -311,12 +354,13 @@ def rasterize_isg(
 
     forcing = build_forcing(net, edges)
     n_period = edges.size - 1
-    total = empty_sums(n_period, grid.nrow * grid.ncol)
     if net.sections.profile_kind == "2d":
-        _rasterize_2d(net, forcing, grid, total)
+        parts = _rasterize_2d(net, forcing, grid)
     else:
-        _rasterize_1d(net, forcing, grid, resolution, total)
+        parts = _rasterize_1d(net, forcing, grid, resolution)
+    cells, total = _collect(parts, n_period)
+    del parts
 
-    ds = finalize(total, grid, target_grid, edges[:-1])
+    ds = finalize(total, grid, target_grid, edges[:-1], cells=cells)
     spatial_dims = tuple(str(dim) for dim in target_grid.dims)
     return ds.transpose("time", *spatial_dims)

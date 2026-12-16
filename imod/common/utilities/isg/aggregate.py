@@ -48,8 +48,10 @@ Spatial chunks are combined with :func:`merge` and converted to the output
 dataset with :func:`finalize`.
 """
 
+import uuid
 from typing import TYPE_CHECKING, NamedTuple
 
+import dask.array
 import numba
 import numpy as np
 import xarray as xr
@@ -469,11 +471,40 @@ def _finalize_in_place(
     return nclipped
 
 
+def _lazy_grid(
+    values: NDArray[np.float64],
+    cells: NDArray[np.int64],
+    grid: GridSpec,
+    name: str,
+) -> "dask.array.Array":
+    """
+    Lazy ``(n_period, nrow, ncol)`` array with ``values[p]`` at the flat
+    ``cells`` and NaN elsewhere; one chunk (one grid) per period.
+    """
+    n_period = values.shape[0]
+    n_grid = grid.nrow * grid.ncol
+
+    def block(block_id: tuple[int, int, int]) -> NDArray[np.float64]:
+        out = np.full(n_grid, np.nan)
+        out[cells] = values[block_id[0]]
+        return out.reshape(1, grid.nrow, grid.ncol)
+
+    # An explicit unique name avoids tokenizing the arrays in the closure.
+    return dask.array.map_blocks(
+        block,
+        dtype=np.float64,
+        chunks=((1,) * n_period, (grid.nrow,), (grid.ncol,)),
+        meta=np.empty((0, 0, 0), dtype=np.float64),
+        name=f"rasterize_isg-{name}-{uuid.uuid4().hex}",
+    )
+
+
 def finalize(
     sums: PartialSums,
     grid: GridSpec,
     template: xr.DataArray,
     time: NDArray[np.datetime64],
+    cells: NDArray[np.int64] | None = None,
 ) -> xr.Dataset:
     """
     Convert partial sums into the rasterized dataset.
@@ -487,16 +518,19 @@ def finalize(
     cell-periods is logged.
 
     The ``cond``, ``stage_w`` and ``factor_w`` arrays of ``sums`` are
-    converted in place, period by period, into the output conductance, stage
-    and infiltration factor, so that the peak memory stays close to the
-    output size; ``sums`` must not be used afterwards.
+    converted in place into the output conductance, stage and infiltration
+    factor; ``sums`` must not be used afterwards. The time-varying output
+    variables are lazy dask arrays with one chunk per period, which expand
+    these (compact) arrays to the full grid only when computed. The memory
+    use of the dataset is therefore proportional to the number of cells in
+    ``sums``, not to the number of grid cells times the number of periods.
 
     Parameters
     ----------
     sums: PartialSums
-        Sums for all cells of ``grid`` and all periods. ``cond``,
-        ``stage_w`` and ``factor_w`` must be writable C-contiguous float64
-        arrays.
+        Sums for all periods, for the cells ``cells`` (or all cells of
+        ``grid`` if ``cells`` is None). ``cond``, ``stage_w`` and
+        ``factor_w`` must be writable C-contiguous float64 arrays.
     grid: GridSpec
         Validated geometry of ``template``.
     template: xr.DataArray
@@ -504,12 +538,16 @@ def finalize(
         ``dx``, ``dy``) are preserved.
     time: np.ndarray
         Shape ``(n_period,)``. Period start times.
+    cells: np.ndarray, optional
+        Shape ``(n,)``, int64. Unique flat cell indices of the columns of
+        ``sums``. Defaults to all cells of ``grid``.
 
     Returns
     -------
     xr.Dataset
         ``conductance``, ``stage`` and ``infiltration_factor`` with dims
-        ``(time, y, x)``; ``bottom_elevation`` with dims ``(y, x)``.
+        ``(time, y, x)``, backed by dask arrays; ``bottom_elevation`` with
+        dims ``(y, x)``, backed by a NumPy array.
 
     Raises
     ------
@@ -518,6 +556,8 @@ def finalize(
         bottom.
     """
     n_period, n_cell = sums.cond.shape
+    if cells is None:
+        cells = np.arange(n_cell, dtype=np.int64)
     cond = sums.cond
     stage = sums.stage_w
     factor = sums.factor_w
@@ -530,7 +570,7 @@ def finalize(
     if missing.any():
         raise ValueError(
             f"{int(missing.sum())} wet cell(s) have no finite bottom elevation; "
-            f"first flat cell index: {int(np.flatnonzero(missing)[0])}."
+            f"first flat cell index: {int(cells[np.flatnonzero(missing)[0]])}."
         )
     nfallback = int((wet_any & ~footprint).sum())
     if nfallback > 0:
@@ -539,15 +579,14 @@ def finalize(
             "wet cell(s) without a wet footprint."
         )
     bottom = np.where(wet_any, bottom, np.nan)
-    # Convert the sums in place, so that the peak memory stays close to the
-    # size of the output.
     nclipped = _finalize_in_place(cond, stage, factor, bottom)
     if nclipped > 0:
         logger.info(
             f"Clipped stage up to bottom elevation at {nclipped} wet cell-period(s)."
         )
 
-    shape3d = (n_period, grid.nrow, grid.ncol)
+    bottom_grid = np.full(grid.nrow * grid.ncol, np.nan)
+    bottom_grid[cells] = bottom
     coords = {
         name: coord
         for name, coord in template.coords.items()
@@ -556,10 +595,13 @@ def finalize(
     dims3d = ("time", "y", "x")
     return xr.Dataset(
         {
-            "conductance": (dims3d, cond.reshape(shape3d)),
-            "stage": (dims3d, stage.reshape(shape3d)),
-            "infiltration_factor": (dims3d, factor.reshape(shape3d)),
-            "bottom_elevation": (("y", "x"), bottom.reshape(grid.nrow, grid.ncol)),
+            "conductance": (dims3d, _lazy_grid(cond, cells, grid, "conductance")),
+            "stage": (dims3d, _lazy_grid(stage, cells, grid, "stage")),
+            "infiltration_factor": (
+                dims3d,
+                _lazy_grid(factor, cells, grid, "infiltration_factor"),
+            ),
+            "bottom_elevation": (("y", "x"), bottom_grid.reshape(grid.nrow, grid.ncol)),
         },
         coords={**coords, "time": np.asarray(time, dtype="datetime64[ns]")},
     )
