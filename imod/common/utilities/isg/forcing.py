@@ -41,6 +41,20 @@ def time_average_stepwise(
     boundaries; period ``i`` is the half-open interval
     ``[edges[i], edges[i + 1])``.
 
+    Each period mean weights every step by the duration that overlaps the
+    period. Here the period starts during record 0's step and ends during
+    record 1's step::
+
+        time --->  s0          e0          s1          e1          s2
+        value:     |--- v0 ----|----------- v1 --------|--- v2 ---->
+                               |<-- period i -->|
+                               [e0, e1)
+
+        mean_i = sum(value_j * overlap_duration_j) / (e1 - e0)
+
+    The first step extends left of ``s0`` and the last extends right of
+    ``s2`` when a period reaches beyond the recorded times.
+
     Parameters
     ----------
     series_times: np.ndarray
@@ -147,6 +161,14 @@ def _interp_rows(
     ``xp`` must be strictly increasing (no duplicates). Holds the first or
     last station's value constant for queries outside ``[xp[0], xp[-1]]``.
 
+    For each query, interpolate between its bracketing stations. Queries
+    outside the station range use the nearest endpoint value::
+
+        station:    xp0             xp1             xp2
+        value:      fp0-------------fp1-------------fp2
+        query:   x_left           x_inside              x_right
+        result:  fp0              interpolate           fp2
+
     Parameters
     ----------
     x: np.ndarray
@@ -160,6 +182,7 @@ def _interp_rows(
     -------
     np.ndarray
         Shape ``(nperiod, npoint)``.
+
     """
     if xp.size == 1:
         return np.broadcast_to(fp[:, [0]], (fp.shape[0], x.size))
@@ -179,6 +202,17 @@ def _interp_rows(
 def build_forcing(net: PackedNetwork, edges: NDArray[np.datetime64]) -> Forcing:
     """
     Time-average and assemble per-segment chainage stations.
+
+    Ordinary calculation points each produce one station. A structure
+    produces two stations at the same chainage; its non-stage properties
+    come from interpolating the calculation points and are shared by both
+    sides. If the structure coincides with a calculation point, that point's
+    stage is replaced by the two structure stages::
+
+        chainage --->  CP0         CP1 / structure          CP2
+        stations:      CP0         S_up  S_down             CP2
+        stage:         ...         H_up  H_down             ...
+        other fields:  ...         interpolated, shared     ...
 
     Parameters
     ----------
@@ -336,6 +370,18 @@ def _station_weights(
     station's value is held.
 
     Returns ``(idx, t)``: value = ``(1 - t) * fp[idx] + t * fp[idx + 1]``.
+
+    Along increasing chainage, a duplicated structure station separates
+    interpolation on either side. An exact-chainage query selects one of
+    the two stations according to ``side``; outside the endpoints, the
+    nearest station is held::
+
+        x0               structure                         x1
+        o--------------------|-----------------------------o
+                            ^   ^
+                       side=up  side=down
+                 
+        x < x0: hold x0       x > x1: hold x1
     """
     if xp.size == 1:
         return np.zeros(x.size, dtype=np.int64), np.zeros(x.size, dtype=np.float64)
@@ -422,6 +468,18 @@ def interpolate_forcing(
     :data:`SIDE_UPSTREAM`/:data:`SIDE_DOWNSTREAM`). Samples strictly before
     or after the structure's chainage are unaffected by ``side`` and
     interpolate using the matching station.
+
+    Every property uses the same station weights for a sample. For one
+    property and sample ``i``::
+
+        chainage:  lower[i]          sample i          upper[i]
+                   o------------------x---------------------o
+                   |<-- 1 - t[i] ---->|<------ t[i] -------->|
+        value:     v0                                      v1
+                   result = (1 - t[i]) * v0 + t[i] * v1
+
+    The same interpolation is applied independently to stage, bottom,
+    resistance and factor.
 
     Parameters
     ----------
