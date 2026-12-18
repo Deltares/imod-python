@@ -53,6 +53,42 @@ def test_render_string_two_timesteps():
         end period
         begin period 2
           save head first
+          save budget last
+        end period
+        """
+    )
+    assert actual == expected
+
+
+def test_render_none_switches_off():
+    # "none" ends the output of a variable; an empty PERIOD block ends all output.
+    globaltimes = np.array(
+        ["2000-01-01", "2000-01-02", "2000-01-03"], dtype="datetime64[ns]"
+    )
+    save_head = xr.DataArray(
+        ["last", "none", "last"], coords={"time": globaltimes}, dims=("time")
+    )
+    save_budget = xr.DataArray(
+        ["last", "none", "none"], coords={"time": globaltimes}, dims=("time")
+    )
+    oc = imod.mf6.OutputControl(save_head=save_head, save_budget=save_budget)
+    directory = pathlib.Path("mymodel")
+    actual = oc._render(directory, "outputcontrol", globaltimes, True)
+    expected = textwrap.dedent(
+        """\
+        begin options
+          budget fileout mymodel/mymodel.cbc
+          head fileout mymodel/mymodel.hds
+        end options
+
+        begin period 1
+          save head last
+          save budget last
+        end period
+        begin period 2
+        end period
+        begin period 3
+          save head last
         end period
         """
     )
@@ -104,7 +140,7 @@ def test_render_string_fail():
     directory = pathlib.Path("mymodel")
     globaltimes = np.array(["2000-01-01"], dtype="datetime64[ns]")
 
-    expected_message = "Output Control received wrong string. String should be one of ['first', 'last', 'all'], instead got foo"
+    expected_message = "Output Control received wrong string. String should be one of ['first', 'last', 'all', 'none'], instead got foo"
     with pytest.raises(ValueError, match=re.escape(expected_message)):
         _ = oc._render(directory, "outputcontrol", globaltimes, True)
 
@@ -182,6 +218,7 @@ def test_render_string_two_timesteps_concentration():
         end period
         begin period 2
           save concentration first
+          save budget last
         end period
         """
     )
