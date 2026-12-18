@@ -1,9 +1,9 @@
 # escape=`
 
-FROM mcr.microsoft.com/windows/server:ltsc2022
+FROM mcr.microsoft.com/windows/servercore:ltsc2022
 LABEL maintainer="sunny.titus@deltares.nl"
 
-ARG PIXI_VERSION=v0.82.1
+ARG PIXI_VERSION=v0.87.0
 
 ## Setup user
 USER "NT Authority\System"
