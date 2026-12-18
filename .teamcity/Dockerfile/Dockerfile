@@ -1,6 +1,6 @@
 # escape=`
 
-FROM mcr.microsoft.com/windows/servercore:ltsc2022
+FROM mcr.microsoft.com/windows/servercore:ltsc2025
 LABEL maintainer="sunny.titus@deltares.nl"
 
 ARG PIXI_VERSION=v0.87.0
