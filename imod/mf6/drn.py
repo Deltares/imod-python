@@ -130,6 +130,7 @@ class Drainage(TopSystemBoundaryCondition, IRegridPackage):
             OtherCoordsSchema("idomain"),
             AllNoDataSchema(),  # Check for all nan, can occur while clipping
             AllInsideNoDataSchema(other="idomain", is_other_notnull=(">", 0)),
+            AllValueSchema(">=", "bottom", ignore=("icelltype", "==", 0)),
         ],
         "conductance": [IdentityNoDataSchema("elevation"), AllValueSchema(">", 0.0)],
         "concentration": [IdentityNoDataSchema("elevation"), AllValueSchema(">=", 0.0)],

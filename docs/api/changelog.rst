@@ -84,6 +84,12 @@ Fixed
   and changed the ``z`` array of the caller.
 - :class:`imod.visualize.StaticGridAnimation3D` did not show the mesh.
 
+Changed
+~~~~~~~
+
+- :class:`imod.mf6.Drainage` now throws an error if the elevation is
+  below cell bottom.
+
 =======
 
 [1.2.0] - 2026-11-24
