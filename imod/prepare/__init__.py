@@ -27,6 +27,7 @@ from imod.prepare.hfb import (
     linestring_to_square_zpolygons,
     linestring_to_trapezoid_zpolygons,
 )
+from imod.prepare.isg import rasterize_isg
 from imod.prepare.layerregrid import LayerRegridder
 from imod.prepare.partition import create_partition_labels
 from imod.prepare.regrid import Regridder
