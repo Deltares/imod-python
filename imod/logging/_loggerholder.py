@@ -63,3 +63,6 @@ class _LoggerHolder(ILogger):
 
     def critical(self, message: str, additional_depth: int = 0) -> None:
         self.instance.critical(message, additional_depth)
+
+    def close(self) -> None:
+        self.instance.close()

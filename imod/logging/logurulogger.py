@@ -32,13 +32,35 @@ class LoguruLogger(ILogger):
         add_default_stream_handler: bool,
         add_default_file_handler: bool,
     ) -> None:
-        # Remove default handler set by loguru
-        logger.remove()
+        # loguru.logger is a process-wide singleton; track only the sink IDs
+        # created by this wrapper so close() does not remove sinks installed by
+        # the host application or other libraries.
+        self._handler_ids: list[int] = []
+
+        if add_default_stream_handler or add_default_file_handler:
+            # Remove Loguru's built-in default stderr handler (ID 0) if present,
+            # without touching custom sinks added by the host application.
+            try:
+                logger.remove(0)
+            except ValueError:
+                pass
 
         if add_default_stream_handler:
-            logger.add(sys.stdout, level=log_level.value)
+            self._handler_ids.append(logger.add(sys.stdout, level=log_level.value))
         if add_default_file_handler:
-            logger.add("imod-python.log", level=log_level.value)
+            self._handler_ids.append(
+                logger.add("imod-python.log", level=log_level.value)
+            )
+
+    def close(self) -> None:
+        # Remove only iMOD's tracked sinks; ignore ValueError in case a sink
+        # was already removed externally.
+        for handler_id in self._handler_ids:
+            try:
+                logger.remove(handler_id)
+            except ValueError:
+                pass
+        self._handler_ids.clear()
 
     def debug(self, message: str, additional_depth: int = 0) -> None:
         logger.opt(depth=_depth_level(additional_depth)).debug(message)

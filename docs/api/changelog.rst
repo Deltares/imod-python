@@ -6,6 +6,15 @@ All notable changes to this project will be documented in this file.
 The format is based on `Keep a Changelog`_, and this project adheres to
 `Semantic Versioning`_.
 
+[1.2.1] - 2026-12-21
+--------------------
+
+Fixed
+~~~~~
+
+- Close active logger before calling configure. This caused logging errors in
+  rendering the documentation.
+
 [1.2.0] - 2026-11-24
 --------------------
 
