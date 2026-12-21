@@ -84,7 +84,14 @@ Fixed
   and changed the ``z`` array of the caller.
 - :class:`imod.visualize.StaticGridAnimation3D` did not show the mesh.
 
-=======
+[1.2.1] - 2026-12-21
+--------------------
+
+Fixed
+~~~~~
+
+- Close active logger before calling configure. This caused logging errors in
+  rendering the documentation.
 
 [1.2.0] - 2026-11-24
 --------------------

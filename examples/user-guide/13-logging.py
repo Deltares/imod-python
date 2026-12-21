@@ -84,3 +84,13 @@ with open(logfile_path, "w") as f:
         )
         # Load the simulation
         simulation = imod.data.hondsrug_simulation(tmpdir / "hondsrug_saved")
+
+# %%
+# Closing a logger
+# ----------------
+#
+# When you are done logging, especially after logging to a file or redirecting
+# ``stdout`` to a file that has since been closed, you can close and remove the
+# active logger's handlers directly:
+
+imod.logging.logger.instance.close()

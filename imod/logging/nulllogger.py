@@ -23,3 +23,6 @@ class NullLogger(ILogger):
 
     def critical(self, message: str, additional_depth: int = 0) -> None:
         pass
+
+    def close(self) -> None:
+        pass

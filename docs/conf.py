@@ -56,6 +56,13 @@ remove_from_toctrees = [
     "api/generated/wq/imod.wq.*.*.rst",
 ]
 
+
+def _reset_imod_logging(gallery_conf, fname):
+    import imod
+
+    imod.logging.logger.instance.close()
+
+
 sphinx_gallery_conf = {
     "examples_dirs": [
         "../examples/user-guide",
@@ -81,6 +88,7 @@ sphinx_gallery_conf = {
     "capture_repr": ("_repr_html_", "__repr__"),
     "remove_config_comments": True,  # remove sphinx config comments from the rendered example
     "within_subsection_order": FileNameSortKey,
+    "reset_modules": ("matplotlib", "seaborn", _reset_imod_logging),
 }
 
 # Add any paths that contain templates here, relative to this directory.
