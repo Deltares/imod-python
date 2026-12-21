@@ -6,7 +6,7 @@
 
 Computation times
 =================
-**00:04.540** total execution time for 4 files **from examples/prepare**:
+**00:04.579** total execution time for 4 files **from examples/prepare**:
 
 .. container::
 
@@ -33,14 +33,14 @@ Computation times
      - Time
      - Mem (MB)
    * - :ref:`sphx_glr_examples_prepare_point_interpolation.py` (``point_interpolation.py``)
-     - 00:02.213
+     - 00:02.265
      - 0.0
    * - :ref:`sphx_glr_examples_prepare_reproject.py` (``reproject.py``)
-     - 00:00.853
-     - 0.0
-   * - :ref:`sphx_glr_examples_prepare_rasterize_shp.py` (``rasterize_shp.py``)
-     - 00:00.766
+     - 00:00.854
      - 0.0
    * - :ref:`sphx_glr_examples_prepare_polygonize_raster.py` (``polygonize_raster.py``)
-     - 00:00.709
+     - 00:00.731
+     - 0.0
+   * - :ref:`sphx_glr_examples_prepare_rasterize_shp.py` (``rasterize_shp.py``)
+     - 00:00.728
      - 0.0

@@ -7,7 +7,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>Logging in iMOD Python &#8212; iMOD Python 1.2.0 documentation</title>
+    <title>Logging in iMOD Python &#8212; iMOD Python 1.2.1 documentation</title>
   
   
   
@@ -41,7 +41,7 @@
   <link rel="preload" as="script" href="../_static/scripts/bootstrap.js?digest=75c7c72ae941e8b558d8" />
 <link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=75c7c72ae941e8b558d8" />
 
-    <script src="../_static/documentation_options.js?v=6efca38a"></script>
+    <script src="../_static/documentation_options.js?v=ca842793"></script>
     <script src="../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../_static/sg-tags.js?v=d80f6fa4"></script>
@@ -55,7 +55,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="1.2.0.dev" />
+  <meta name="docsearch:version" content="1.2.1.dev" />
   
     
     <script src="../_static/searchtools.js"></script>
@@ -125,8 +125,8 @@
     
     
     
-    <img src="../_static/imod-python-logo-light.svg" class="logo__image only-light" alt="iMOD Python 1.2.0 documentation - Home"/>
-    <img src="../_static/imod-python-logo-dark.svg" class="logo__image only-dark pst-js-only" alt="iMOD Python 1.2.0 documentation - Home"/>
+    <img src="../_static/imod-python-logo-light.svg" class="logo__image only-light" alt="iMOD Python 1.2.1 documentation - Home"/>
+    <img src="../_static/imod-python-logo-dark.svg" class="logo__image only-dark pst-js-only" alt="iMOD Python 1.2.1 documentation - Home"/>
   
   
 </a></div>
@@ -509,11 +509,11 @@ logging output:</p>
 </span><span class="w">
 </span><a class="sphx-glr-backref-module-imod-mf6 sphx-glr-backref-type-py-class sphx-glr-backref-instance reference internal" href="../api/generated/mf6/imod.mf6.Modflow6Simulation.html#imod.mf6.Modflow6Simulation" title="imod.mf6.Modflow6Simulation"><span class="n">simulation</span></a> <span class="o">=</span> <span class="n">imod</span><span class="o">.</span><span class="n">data</span><span class="o">.</span><span class="n">hondsrug_simulation</span><span class="p">(</span><span class="n">tmpdir</span> <span class="o">/</span> <span class="s2">&quot;</span><span class="s2">hondsrug_saved</span><span class="s2">&quot;</span><span class="p">)</span><span class="w">
 </span></pre></div></div>
-<div class="sphx-glr-script-out highlight-none notranslate"><div class="highlight"><pre><span></span>2026-12-21 16:23:57.723 +01:00 | INFO     | imod.data.sample_data:hondsrug_simulation:203 - Beginning execution of imod.mf6.simulation.from_file for object WindowsPath...
-2026-12-21 16:23:57.726 +01:00 | INFO     | imod.logging.ilogger:log:101 - iMOD Python version in current environment: 1.2.0
-2026-12-21 16:23:57.726 +01:00 | INFO     | imod.logging.ilogger:log:101 - No iMOD Python version information found in dumped simulation.
-2026-12-21 16:23:57.740 +01:00 | INFO     | imod.mf6.model:from_file:603 - Initializing the GroundwaterFlowModel package...
-2026-12-21 16:23:57.740 +01:00 | INFO     | imod.common.utilities.schemata:validate_with_error_message:132 - Beginning execution of imod.mf6.model._validate_options for object GroundwaterFlowModel...
+<div class="sphx-glr-script-out highlight-none notranslate"><div class="highlight"><pre><span></span>2026-12-21 17:39:04.265 +01:00 | INFO     | imod.data.sample_data:hondsrug_simulation:203 - Beginning execution of imod.mf6.simulation.from_file for object WindowsPath...
+2026-12-21 17:39:04.268 +01:00 | INFO     | imod.logging.ilogger:log:101 - iMOD Python version in current environment: 1.2.1
+2026-12-21 17:39:04.268 +01:00 | INFO     | imod.logging.ilogger:log:101 - No iMOD Python version information found in dumped simulation.
+2026-12-21 17:39:04.282 +01:00 | INFO     | imod.mf6.model:from_file:603 - Initializing the GroundwaterFlowModel package...
+2026-12-21 17:39:04.282 +01:00 | INFO     | imod.common.utilities.schemata:validate_with_error_message:132 - Beginning execution of imod.mf6.model._validate_options for object GroundwaterFlowModel...
 </pre></div>
 </div>
 <p>If we run the command again with the log level set to DEBUG,
@@ -522,14 +522,14 @@ we can see more detailed logging output:</p>
 </span><span class="w">
 </span><a class="sphx-glr-backref-module-imod-mf6 sphx-glr-backref-type-py-class sphx-glr-backref-instance reference internal" href="../api/generated/mf6/imod.mf6.Modflow6Simulation.html#imod.mf6.Modflow6Simulation" title="imod.mf6.Modflow6Simulation"><span class="n">simulation</span></a> <span class="o">=</span> <span class="n">imod</span><span class="o">.</span><span class="n">data</span><span class="o">.</span><span class="n">hondsrug_simulation</span><span class="p">(</span><span class="n">tmpdir</span> <span class="o">/</span> <span class="s2">&quot;</span><span class="s2">hondsrug_saved</span><span class="s2">&quot;</span><span class="p">)</span><span class="w">
 </span></pre></div></div>
-<div class="sphx-glr-script-out highlight-none notranslate"><div class="highlight"><pre><span></span>2026-12-21 16:23:58.090 +01:00 | INFO     | imod.data.sample_data:hondsrug_simulation:203 - Beginning execution of imod.mf6.simulation.from_file for object WindowsPath...
-2026-12-21 16:23:58.092 +01:00 | INFO     | imod.logging.ilogger:log:101 - iMOD Python version in current environment: 1.2.0
-2026-12-21 16:23:58.093 +01:00 | INFO     | imod.logging.ilogger:log:101 - No iMOD Python version information found in dumped simulation.
-2026-12-21 16:23:58.105 +01:00 | INFO     | imod.mf6.model:from_file:603 - Initializing the GroundwaterFlowModel package...
-2026-12-21 16:23:58.105 +01:00 | INFO     | imod.common.utilities.schemata:validate_with_error_message:132 - Beginning execution of imod.mf6.model._validate_options for object GroundwaterFlowModel...
-2026-12-21 16:23:58.105 +01:00 | DEBUG    | imod.common.utilities.schemata:validate_with_error_message:132 - Finished execution of imod.mf6.model._validate_options  for object GroundwaterFlowModel in 0.00012230873107910156 seconds...
-2026-12-21 16:23:58.105 +01:00 | DEBUG    | imod.mf6.model:from_file:603 - Successfully initialized the GroundwaterFlowModel in 0.0004475116729736328 seconds...
-2026-12-21 16:23:58.310 +01:00 | DEBUG    | imod.data.sample_data:hondsrug_simulation:203 - Finished execution of imod.mf6.simulation.from_file  for object WindowsPath in 0.2197577953338623 seconds...
+<div class="sphx-glr-script-out highlight-none notranslate"><div class="highlight"><pre><span></span>2026-12-21 17:39:04.604 +01:00 | INFO     | imod.data.sample_data:hondsrug_simulation:203 - Beginning execution of imod.mf6.simulation.from_file for object WindowsPath...
+2026-12-21 17:39:04.606 +01:00 | INFO     | imod.logging.ilogger:log:101 - iMOD Python version in current environment: 1.2.1
+2026-12-21 17:39:04.606 +01:00 | INFO     | imod.logging.ilogger:log:101 - No iMOD Python version information found in dumped simulation.
+2026-12-21 17:39:04.618 +01:00 | INFO     | imod.mf6.model:from_file:603 - Initializing the GroundwaterFlowModel package...
+2026-12-21 17:39:04.618 +01:00 | INFO     | imod.common.utilities.schemata:validate_with_error_message:132 - Beginning execution of imod.mf6.model._validate_options for object GroundwaterFlowModel...
+2026-12-21 17:39:04.619 +01:00 | DEBUG    | imod.common.utilities.schemata:validate_with_error_message:132 - Finished execution of imod.mf6.model._validate_options  for object GroundwaterFlowModel in 0.0008466243743896484 seconds...
+2026-12-21 17:39:04.619 +01:00 | DEBUG    | imod.mf6.model:from_file:603 - Successfully initialized the GroundwaterFlowModel in 0.0012600421905517578 seconds...
+2026-12-21 17:39:04.863 +01:00 | DEBUG    | imod.data.sample_data:hondsrug_simulation:203 - Finished execution of imod.mf6.simulation.from_file  for object WindowsPath in 0.25910115242004395 seconds...
 </pre></div>
 </div>
 <p>It is also possible to log the output to a default log file, <cite>imod-python.log</cite>,
@@ -541,11 +541,11 @@ is slightly different than the Loguru output, but the information is similar.</p
 </span><span class="p">)</span><span class="w">
 </span><a class="sphx-glr-backref-module-imod-mf6 sphx-glr-backref-type-py-class sphx-glr-backref-instance reference internal" href="../api/generated/mf6/imod.mf6.Modflow6Simulation.html#imod.mf6.Modflow6Simulation" title="imod.mf6.Modflow6Simulation"><span class="n">simulation</span></a> <span class="o">=</span> <span class="n">imod</span><span class="o">.</span><span class="n">data</span><span class="o">.</span><span class="n">hondsrug_simulation</span><span class="p">(</span><span class="n">tmpdir</span> <span class="o">/</span> <span class="s2">&quot;</span><span class="s2">hondsrug_saved</span><span class="s2">&quot;</span><span class="p">)</span><span class="w">
 </span></pre></div></div>
-<div class="sphx-glr-script-out highlight-none notranslate"><div class="highlight"><pre><span></span>imod: 2026-12-21 16:23:58,350 | INFO | sample_data.py:203 | 3704 &gt;&gt;&gt; Beginning execution of imod.mf6.simulation.from_file for object WindowsPath...
-imod: 2026-12-21 16:23:58,353 | INFO | ilogger.py:101 | 3704 &gt;&gt;&gt; iMOD Python version in current environment: 1.2.0
-imod: 2026-12-21 16:23:58,354 | INFO | ilogger.py:101 | 3704 &gt;&gt;&gt; No iMOD Python version information found in dumped simulation.
-imod: 2026-12-21 16:23:58,368 | INFO | model.py:603 | 3704 &gt;&gt;&gt; Initializing the GroundwaterFlowModel package...
-imod: 2026-12-21 16:23:58,368 | INFO | schemata.py:132 | 3704 &gt;&gt;&gt; Beginning execution of imod.mf6.model._validate_options for object GroundwaterFlowModel...
+<div class="sphx-glr-script-out highlight-none notranslate"><div class="highlight"><pre><span></span>imod: 2026-12-21 17:39:04,914 | INFO | sample_data.py:203 | 2336 &gt;&gt;&gt; Beginning execution of imod.mf6.simulation.from_file for object WindowsPath...
+imod: 2026-12-21 17:39:04,917 | INFO | ilogger.py:101 | 2336 &gt;&gt;&gt; iMOD Python version in current environment: 1.2.1
+imod: 2026-12-21 17:39:04,918 | INFO | ilogger.py:101 | 2336 &gt;&gt;&gt; No iMOD Python version information found in dumped simulation.
+imod: 2026-12-21 17:39:04,934 | INFO | model.py:603 | 2336 &gt;&gt;&gt; Initializing the GroundwaterFlowModel package...
+imod: 2026-12-21 17:39:04,936 | INFO | schemata.py:132 | 2336 &gt;&gt;&gt; Beginning execution of imod.mf6.model._validate_options for object GroundwaterFlowModel...
 </pre></div>
 </div>
 <p>Sometimes, it might be useful to redirect logging to a specific file,
@@ -579,7 +579,7 @@ output is also sent to the console.</p>
 active logger’s handlers directly:</p>
 <div class="highlight-Python notranslate"><div class="highlight"><pre><span class="n">imod</span><span class="o">.</span><span class="n">logging</span><span class="o">.</span><span class="n">logger</span><span class="o">.</span><span class="n">instance</span><span class="o">.</span><span class="n">close</span><span class="p">(</span><span class="p">)</span><span class="w">
 </span></pre></div></div>
-<p class="sphx-glr-timing"><strong>Total running time of the script:</strong> (0 minutes 1.835 seconds)</p>
+<p class="sphx-glr-timing"><strong>Total running time of the script:</strong> (0 minutes 1.602 seconds)</p>
 <div class="sphx-glr-footer sphx-glr-footer-example docutils container" id="sphx-glr-download-user-guide-13-logging-py">
 <div class="sphx-glr-download sphx-glr-download-jupyter docutils container">
 <p><a class="reference download internal" download="" href="../_downloads/746669c612ad2936c90dd7165551be82/13-logging.ipynb"><code class="xref download docutils literal notranslate"><span class="pre">Download</span> <span class="pre">Jupyter</span> <span class="pre">notebook:</span> <span class="pre">13-logging.ipynb</span></code></a></p>

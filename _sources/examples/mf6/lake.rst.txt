@@ -102,7 +102,7 @@ structured model, we can make due with few packages.
  .. code-block:: none
 
 
-    <matplotlib.image.AxesImage object at 0x0000022D67BE1090>
+    <matplotlib.image.AxesImage object at 0x000001B87013C550>
 
 
 
@@ -355,14 +355,14 @@ Visualize the results
  .. code-block:: none
 
 
-    <matplotlib.contour.QuadContourSet object at 0x0000022D6E0CB4D0>
+    <matplotlib.contour.QuadContourSet object at 0x000001B848DC7890>
 
 
 
 
 .. rst-class:: sphx-glr-timing
 
-   **Total running time of the script:** (0 minutes 0.829 seconds)
+   **Total running time of the script:** (0 minutes 0.842 seconds)
 
 
 .. _sphx_glr_download_examples_mf6_lake.py:

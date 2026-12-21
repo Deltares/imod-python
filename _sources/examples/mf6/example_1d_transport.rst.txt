@@ -365,14 +365,14 @@ species.
  .. code-block:: none
 
 
-    [<matplotlib.lines.Line2D object at 0x0000022D6DBE3390>, <matplotlib.lines.Line2D object at 0x0000022D6DBE3110>, <matplotlib.lines.Line2D object at 0x0000022D6DBE3C50>, <matplotlib.lines.Line2D object at 0x0000022D6DBE2850>]
+    [<matplotlib.lines.Line2D object at 0x000001B848DC65D0>, <matplotlib.lines.Line2D object at 0x000001B848DC6FD0>, <matplotlib.lines.Line2D object at 0x000001B848DC4410>, <matplotlib.lines.Line2D object at 0x000001B848DC7610>]
 
 
 
 
 .. rst-class:: sphx-glr-timing
 
-   **Total running time of the script:** (0 minutes 2.307 seconds)
+   **Total running time of the script:** (0 minutes 2.504 seconds)
 
 
 .. _sphx_glr_download_examples_mf6_example_1d_transport.py:
