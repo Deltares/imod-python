@@ -38,12 +38,18 @@ class PythonLogger(ILogger):
         add_default_file_handler: bool,
     ) -> None:
         self.logger = logging.getLogger("imod")
+        self.close()
         self._set_level(log_level)
 
         if add_default_stream_handler:
             self._add_stream_handler()
         if add_default_file_handler:
             self._add_file_handler()
+
+    def close(self) -> None:
+        for handler in self.logger.handlers[:]:
+            handler.close()
+            self.logger.removeHandler(handler)
 
     def debug(self, message: str, additional_depth: int = 0) -> None:
         self.logger.debug(message, stacklevel=_stack_level(additional_depth))

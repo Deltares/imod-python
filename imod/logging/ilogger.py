@@ -83,6 +83,13 @@ class ILogger:
         """
         raise NotImplementedError
 
+    @abstractmethod
+    def close(self) -> None:
+        """
+        Close and remove any handlers associated with this logger.
+        """
+        raise NotImplementedError
+
     def log(self, loglevel: LogLevel, message: str, additional_depth: int = 0) -> None:
         """
         logs a message with the specified urgency level.

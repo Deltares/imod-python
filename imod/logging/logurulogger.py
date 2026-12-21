@@ -33,12 +33,15 @@ class LoguruLogger(ILogger):
         add_default_file_handler: bool,
     ) -> None:
         # Remove default handler set by loguru
-        logger.remove()
+        self.close()
 
         if add_default_stream_handler:
             logger.add(sys.stdout, level=log_level.value)
         if add_default_file_handler:
             logger.add("imod-python.log", level=log_level.value)
+
+    def close(self) -> None:
+        logger.remove()
 
     def debug(self, message: str, additional_depth: int = 0) -> None:
         logger.opt(depth=_depth_level(additional_depth)).debug(message)

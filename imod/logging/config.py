@@ -53,6 +53,8 @@ def configure(
         A flag that specifies if a default filehandler should be added.
         The log will be written to `imod-python.log`. False by default.
     """
+    imod.logging.logger.instance.close()
+
     match logger_type:
         case LoggerType.PYTHON:
             imod.logging.logger.instance = PythonLogger(
