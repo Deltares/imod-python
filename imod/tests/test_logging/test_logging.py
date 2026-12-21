@@ -173,3 +173,38 @@ def test_python_logger_switch_to_loguru_removes_python_handlers():
     assert py_logger.handlers == []
 
     imod.logging.configure(LoggerType.NULL)
+
+
+def test_loguru_logger_preserves_external_sinks():
+    import loguru
+
+    captured: list[str] = []
+    external_id = loguru.logger.add(captured.append, level="INFO")
+    try:
+        imod.logging.configure(
+            LoggerType.LOGURU,
+            log_level=LogLevel.INFO,
+            add_default_stream_handler=True,
+            add_default_file_handler=False,
+        )
+        assert isinstance(imod.logging.logger.instance, LoguruLogger)
+        imod_handler_ids = list(imod.logging.logger.instance._handler_ids)
+        assert len(imod_handler_ids) == 1
+        assert external_id not in imod_handler_ids
+
+        # Reconfiguring and closing should only remove iMOD's own sinks, not external_id.
+        imod.logging.configure(
+            LoggerType.LOGURU,
+            log_level=LogLevel.DEBUG,
+            add_default_stream_handler=True,
+            add_default_file_handler=False,
+        )
+        imod.logging.logger.instance.close()
+        # Closing a second time should be a safe no-op.
+        imod.logging.logger.instance.close()
+
+        loguru.logger.info("host app message")
+        assert any("host app message" in msg for msg in captured)
+    finally:
+        loguru.logger.remove(external_id)
+        imod.logging.configure(LoggerType.NULL)
