@@ -36,6 +36,7 @@ from imod.mf6.drn import Drainage
 from imod.mf6.ghb import GeneralHeadBoundary
 from imod.mf6.hfb import HorizontalFlowBarrierBase
 from imod.mf6.mf6_wel_adapter import Mf6Wel
+from imod.mf6.topsystem import TopSystemBoundaryCondition
 from imod.mf6.package import Package
 from imod.mf6.riv import River
 from imod.mf6.utilities.clipped_bc_creator import (
@@ -52,12 +53,23 @@ from imod.typing import GridDataArray
 from imod.util.regrid import RegridderWeightsCache
 
 HFB_PKGNAME = "hfb_merged"
-SUGGESTION_TEXT = (
-    "-> You might fix this by calling the package's ``.cleanup()`` method."
-)
 PKGTYPES_WITH_CLEANUP = [River, Drainage, GeneralHeadBoundary, GridAgnosticWell]
 CHARLEN = 16
 
+def create_suggestion_footer(pkg: Package) -> str | None:
+    suggestion_text = (
+        "-> You might fix this by calling the package's {method_name} methods."
+    )
+
+    method_names = []
+    if pkg_has_cleanup(pkg):
+        method_names.append("``.cleanup()``")
+    if isinstance(pkg, TopSystemBoundaryCondition):
+        method_names.append("``.reallocate()``")
+
+    if not method_names:
+        return None
+    return suggestion_text.format(method_name=" or ".join(method_names))
 
 def pkg_has_cleanup(pkg: Package) -> bool:
     return any(isinstance(pkg, pkgtype) for pkgtype in PKGTYPES_WITH_CLEANUP)
@@ -337,7 +349,7 @@ class Modflow6Model(collections.UserDict[str, Package], IModel, abc.ABC):
                 **kwargs,
             )
             if len(pkg_errors) > 0:
-                footer = SUGGESTION_TEXT if pkg_has_cleanup(pkg) else None
+                footer = create_suggestion_footer(pkg)
                 model_status_info.add(
                     pkg_errors_to_status_info(pkg_name, pkg_errors, footer)
                 )
