@@ -769,27 +769,36 @@
 <tr class="row-odd"><td><p><a class="reference internal" href="#imod.logging.ilogger.ILogger.__init__" title="imod.logging.ilogger.ILogger.__init__"><code class="xref py py-obj docutils literal notranslate"><span class="pre">__init__</span></code></a>()</p></td>
 <td><p></p></td>
 </tr>
-<tr class="row-even"><td><p><a class="reference internal" href="#imod.logging.ilogger.ILogger.critical" title="imod.logging.ilogger.ILogger.critical"><code class="xref py py-obj docutils literal notranslate"><span class="pre">critical</span></code></a>(message[, additional_depth])</p></td>
+<tr class="row-even"><td><p><a class="reference internal" href="#imod.logging.ilogger.ILogger.close" title="imod.logging.ilogger.ILogger.close"><code class="xref py py-obj docutils literal notranslate"><span class="pre">close</span></code></a>()</p></td>
+<td><p>Close and remove any handlers associated with this logger.</p></td>
+</tr>
+<tr class="row-odd"><td><p><a class="reference internal" href="#imod.logging.ilogger.ILogger.critical" title="imod.logging.ilogger.ILogger.critical"><code class="xref py py-obj docutils literal notranslate"><span class="pre">critical</span></code></a>(message[, additional_depth])</p></td>
 <td><p>Log message with severity '<a class="reference internal" href="imod.logging.loglevel.LogLevel.html#imod.logging.loglevel.LogLevel.CRITICAL" title="imod.logging.loglevel.LogLevel.CRITICAL"><code class="xref py py-attr docutils literal notranslate"><span class="pre">CRITICAL</span></code></a>'.</p></td>
 </tr>
-<tr class="row-odd"><td><p><a class="reference internal" href="#imod.logging.ilogger.ILogger.debug" title="imod.logging.ilogger.ILogger.debug"><code class="xref py py-obj docutils literal notranslate"><span class="pre">debug</span></code></a>(message[, additional_depth])</p></td>
+<tr class="row-even"><td><p><a class="reference internal" href="#imod.logging.ilogger.ILogger.debug" title="imod.logging.ilogger.ILogger.debug"><code class="xref py py-obj docutils literal notranslate"><span class="pre">debug</span></code></a>(message[, additional_depth])</p></td>
 <td><p>Log message with severity '<a class="reference internal" href="imod.logging.loglevel.LogLevel.html#imod.logging.loglevel.LogLevel.DEBUG" title="imod.logging.loglevel.LogLevel.DEBUG"><code class="xref py py-attr docutils literal notranslate"><span class="pre">DEBUG</span></code></a>'.</p></td>
 </tr>
-<tr class="row-even"><td><p><a class="reference internal" href="#imod.logging.ilogger.ILogger.error" title="imod.logging.ilogger.ILogger.error"><code class="xref py py-obj docutils literal notranslate"><span class="pre">error</span></code></a>(message[, additional_depth])</p></td>
+<tr class="row-odd"><td><p><a class="reference internal" href="#imod.logging.ilogger.ILogger.error" title="imod.logging.ilogger.ILogger.error"><code class="xref py py-obj docutils literal notranslate"><span class="pre">error</span></code></a>(message[, additional_depth])</p></td>
 <td><p>Log message with severity '<a class="reference internal" href="imod.logging.loglevel.LogLevel.html#imod.logging.loglevel.LogLevel.ERROR" title="imod.logging.loglevel.LogLevel.ERROR"><code class="xref py py-attr docutils literal notranslate"><span class="pre">ERROR</span></code></a>'.</p></td>
 </tr>
-<tr class="row-odd"><td><p><a class="reference internal" href="#imod.logging.ilogger.ILogger.info" title="imod.logging.ilogger.ILogger.info"><code class="xref py py-obj docutils literal notranslate"><span class="pre">info</span></code></a>(message[, additional_depth])</p></td>
+<tr class="row-even"><td><p><a class="reference internal" href="#imod.logging.ilogger.ILogger.info" title="imod.logging.ilogger.ILogger.info"><code class="xref py py-obj docutils literal notranslate"><span class="pre">info</span></code></a>(message[, additional_depth])</p></td>
 <td><p>Log message with severity '<a class="reference internal" href="imod.logging.loglevel.LogLevel.html#imod.logging.loglevel.LogLevel.INFO" title="imod.logging.loglevel.LogLevel.INFO"><code class="xref py py-attr docutils literal notranslate"><span class="pre">INFO</span></code></a>'.</p></td>
 </tr>
-<tr class="row-even"><td><p><a class="reference internal" href="#imod.logging.ilogger.ILogger.log" title="imod.logging.ilogger.ILogger.log"><code class="xref py py-obj docutils literal notranslate"><span class="pre">log</span></code></a>(loglevel, message[, additional_depth])</p></td>
+<tr class="row-odd"><td><p><a class="reference internal" href="#imod.logging.ilogger.ILogger.log" title="imod.logging.ilogger.ILogger.log"><code class="xref py py-obj docutils literal notranslate"><span class="pre">log</span></code></a>(loglevel, message[, additional_depth])</p></td>
 <td><p>logs a message with the specified urgency level.</p></td>
 </tr>
-<tr class="row-odd"><td><p><a class="reference internal" href="#imod.logging.ilogger.ILogger.warning" title="imod.logging.ilogger.ILogger.warning"><code class="xref py py-obj docutils literal notranslate"><span class="pre">warning</span></code></a>(message[, additional_depth])</p></td>
+<tr class="row-even"><td><p><a class="reference internal" href="#imod.logging.ilogger.ILogger.warning" title="imod.logging.ilogger.ILogger.warning"><code class="xref py py-obj docutils literal notranslate"><span class="pre">warning</span></code></a>(message[, additional_depth])</p></td>
 <td><p>Log message with severity '<a class="reference internal" href="imod.logging.loglevel.LogLevel.html#imod.logging.loglevel.LogLevel.WARNING" title="imod.logging.loglevel.LogLevel.WARNING"><code class="xref py py-attr docutils literal notranslate"><span class="pre">WARNING</span></code></a>'.</p></td>
 </tr>
 </tbody>
 </table>
 </div>
+<dl class="py method">
+<dt class="sig sig-object py" id="imod.logging.ilogger.ILogger.close">
+<span class="property"><span class="k"><span class="pre">abstractmethod</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">close</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="../../../_modules/imod/logging/ilogger.html#ILogger.close"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#imod.logging.ilogger.ILogger.close" title="Link to this definition">#</a></dt>
+<dd><p>Close and remove any handlers associated with this logger.</p>
+</dd></dl>
+
 <dl class="py method">
 <dt class="sig sig-object py" id="imod.logging.ilogger.ILogger.critical">
 <span class="property"><span class="k"><span class="pre">abstractmethod</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">critical</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">message</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">additional_depth</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">0</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="../../../_modules/imod/logging/ilogger.html#ILogger.critical"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#imod.logging.ilogger.ILogger.critical" title="Link to this definition">#</a></dt>
@@ -924,6 +933,7 @@ when you add logging to a decorator</p></li>
     <ul class="pst-show_toc_level nav section-nav flex-column">
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#imod.logging.ilogger.ILogger"><code class="docutils literal notranslate"><span class="pre">ILogger</span></code></a><ul class="nav section-nav flex-column">
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#imod.logging.ilogger.ILogger.__init__"><code class="docutils literal notranslate"><span class="pre">ILogger.__init__()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#imod.logging.ilogger.ILogger.close"><code class="docutils literal notranslate"><span class="pre">ILogger.close()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#imod.logging.ilogger.ILogger.critical"><code class="docutils literal notranslate"><span class="pre">ILogger.critical()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#imod.logging.ilogger.ILogger.debug"><code class="docutils literal notranslate"><span class="pre">ILogger.debug()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#imod.logging.ilogger.ILogger.error"><code class="docutils literal notranslate"><span class="pre">ILogger.error()</span></code></a></li>

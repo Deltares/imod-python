@@ -17,6 +17,7 @@ imod.logging.nulllogger.NullLogger
    .. autosummary::
    
       ~NullLogger.__init__
+      ~NullLogger.close
       ~NullLogger.critical
       ~NullLogger.debug
       ~NullLogger.error

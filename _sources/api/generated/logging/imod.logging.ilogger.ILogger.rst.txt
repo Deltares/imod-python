@@ -17,6 +17,7 @@ imod.logging.ilogger.ILogger
    .. autosummary::
    
       ~ILogger.__init__
+      ~ILogger.close
       ~ILogger.critical
       ~ILogger.debug
       ~ILogger.error

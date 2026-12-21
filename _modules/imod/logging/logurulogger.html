@@ -473,13 +473,38 @@
         <span class="n">add_default_stream_handler</span><span class="p">:</span> <span class="nb">bool</span><span class="p">,</span>
         <span class="n">add_default_file_handler</span><span class="p">:</span> <span class="nb">bool</span><span class="p">,</span>
     <span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
-        <span class="c1"># Remove default handler set by loguru</span>
-        <span class="n">logger</span><span class="o">.</span><span class="n">remove</span><span class="p">()</span>
+        <span class="c1"># loguru.logger is a process-wide singleton; track only the sink IDs</span>
+        <span class="c1"># created by this wrapper so close() does not remove sinks installed by</span>
+        <span class="c1"># the host application or other libraries.</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_handler_ids</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span>
+
+        <span class="k">if</span> <span class="n">add_default_stream_handler</span> <span class="ow">or</span> <span class="n">add_default_file_handler</span><span class="p">:</span>
+            <span class="c1"># Remove Loguru's built-in default stderr handler (ID 0) if present,</span>
+            <span class="c1"># without touching custom sinks added by the host application.</span>
+            <span class="k">try</span><span class="p">:</span>
+                <span class="n">logger</span><span class="o">.</span><span class="n">remove</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
+            <span class="k">except</span> <span class="ne">ValueError</span><span class="p">:</span>
+                <span class="k">pass</span>
 
         <span class="k">if</span> <span class="n">add_default_stream_handler</span><span class="p">:</span>
-            <span class="n">logger</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">sys</span><span class="o">.</span><span class="n">stdout</span><span class="p">,</span> <span class="n">level</span><span class="o">=</span><span class="n">log_level</span><span class="o">.</span><span class="n">value</span><span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_handler_ids</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">logger</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">sys</span><span class="o">.</span><span class="n">stdout</span><span class="p">,</span> <span class="n">level</span><span class="o">=</span><span class="n">log_level</span><span class="o">.</span><span class="n">value</span><span class="p">))</span>
         <span class="k">if</span> <span class="n">add_default_file_handler</span><span class="p">:</span>
-            <span class="n">logger</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="s2">"imod-python.log"</span><span class="p">,</span> <span class="n">level</span><span class="o">=</span><span class="n">log_level</span><span class="o">.</span><span class="n">value</span><span class="p">)</span></div>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_handler_ids</span><span class="o">.</span><span class="n">append</span><span class="p">(</span>
+                <span class="n">logger</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="s2">"imod-python.log"</span><span class="p">,</span> <span class="n">level</span><span class="o">=</span><span class="n">log_level</span><span class="o">.</span><span class="n">value</span><span class="p">)</span>
+            <span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="LoguruLogger.close">
+<a class="viewcode-back" href="../../../api/generated/logging/imod.logging.logurulogger.LoguruLogger.html#imod.logging.logurulogger.LoguruLogger.close">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">close</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="c1"># Remove only iMOD's tracked sinks; ignore ValueError in case a sink</span>
+        <span class="c1"># was already removed externally.</span>
+        <span class="k">for</span> <span class="n">handler_id</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">_handler_ids</span><span class="p">:</span>
+            <span class="k">try</span><span class="p">:</span>
+                <span class="n">logger</span><span class="o">.</span><span class="n">remove</span><span class="p">(</span><span class="n">handler_id</span><span class="p">)</span>
+            <span class="k">except</span> <span class="ne">ValueError</span><span class="p">:</span>
+                <span class="k">pass</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_handler_ids</span><span class="o">.</span><span class="n">clear</span><span class="p">()</span></div>
 
 
 <div class="viewcode-block" id="LoguruLogger.debug">

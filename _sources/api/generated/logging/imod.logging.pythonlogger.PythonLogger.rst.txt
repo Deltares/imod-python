@@ -17,6 +17,7 @@ imod.logging.pythonlogger.PythonLogger
    .. autosummary::
    
       ~PythonLogger.__init__
+      ~PythonLogger.close
       ~PythonLogger.critical
       ~PythonLogger.debug
       ~PythonLogger.error

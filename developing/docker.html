@@ -480,10 +480,10 @@ Furthermore we can also easily debug a failing build by running the container lo
 <p>The dockerfile can be found at <cite>.teamcity\Dockerfile\Dockerfile</cite> and is displayed below as well.</p>
 <div class="highlight-docker notranslate"><div class="highlight"><pre><span></span><span class="c"># escape=`</span>
 
-<span class="k">FROM</span><span class="w"> </span><span class="s">mcr.microsoft.com/windows/server:ltsc2022</span>
+<span class="k">FROM</span><span class="w"> </span><span class="s">mcr.microsoft.com/windows/servercore:ltsc2025</span>
 <span class="k">LABEL</span><span class="w"> </span><span class="nv">maintainer</span><span class="o">=</span><span class="s2">"sunny.titus@deltares.nl"</span>
 
-<span class="k">ARG</span><span class="w"> </span><span class="nv">PIXI_VERSION</span><span class="o">=</span>v0.82.1
+<span class="k">ARG</span><span class="w"> </span><span class="nv">PIXI_VERSION</span><span class="o">=</span>v0.87.0
 
 <span class="c">## Setup user</span>
 <span class="k">USER</span><span class="w"> </span><span class="s">"NT Authority\System"</span>

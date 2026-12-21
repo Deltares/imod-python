@@ -17,6 +17,7 @@ imod.logging.logurulogger.LoguruLogger
    .. autosummary::
    
       ~LoguruLogger.__init__
+      ~LoguruLogger.close
       ~LoguruLogger.critical
       ~LoguruLogger.debug
       ~LoguruLogger.error

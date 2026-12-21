@@ -96,11 +96,11 @@ logging output:
 
  .. code-block:: none
 
-    2026-11-24 15:43:22.727 +01:00 | INFO     | imod.data.sample_data:hondsrug_simulation:203 - Beginning execution of imod.mf6.simulation.from_file for object WindowsPath...
-    2026-11-24 15:43:22.730 +01:00 | INFO     | imod.logging.ilogger:log:94 - iMOD Python version in current environment: 1.2.0
-    2026-11-24 15:43:22.730 +01:00 | INFO     | imod.logging.ilogger:log:94 - No iMOD Python version information found in dumped simulation.
-    2026-11-24 15:43:22.746 +01:00 | INFO     | imod.mf6.model:from_file:603 - Initializing the GroundwaterFlowModel package...
-    2026-11-24 15:43:22.746 +01:00 | INFO     | imod.common.utilities.schemata:validate_with_error_message:132 - Beginning execution of imod.mf6.model._validate_options for object GroundwaterFlowModel...
+    2026-12-21 16:23:57.723 +01:00 | INFO     | imod.data.sample_data:hondsrug_simulation:203 - Beginning execution of imod.mf6.simulation.from_file for object WindowsPath...
+    2026-12-21 16:23:57.726 +01:00 | INFO     | imod.logging.ilogger:log:101 - iMOD Python version in current environment: 1.2.0
+    2026-12-21 16:23:57.726 +01:00 | INFO     | imod.logging.ilogger:log:101 - No iMOD Python version information found in dumped simulation.
+    2026-12-21 16:23:57.740 +01:00 | INFO     | imod.mf6.model:from_file:603 - Initializing the GroundwaterFlowModel package...
+    2026-12-21 16:23:57.740 +01:00 | INFO     | imod.common.utilities.schemata:validate_with_error_message:132 - Beginning execution of imod.mf6.model._validate_options for object GroundwaterFlowModel...
 
 
 
@@ -127,14 +127,14 @@ we can see more detailed logging output:
 
  .. code-block:: none
 
-    2026-11-24 15:43:23.133 +01:00 | INFO     | imod.data.sample_data:hondsrug_simulation:203 - Beginning execution of imod.mf6.simulation.from_file for object WindowsPath...
-    2026-11-24 15:43:23.136 +01:00 | INFO     | imod.logging.ilogger:log:94 - iMOD Python version in current environment: 1.2.0
-    2026-11-24 15:43:23.136 +01:00 | INFO     | imod.logging.ilogger:log:94 - No iMOD Python version information found in dumped simulation.
-    2026-11-24 15:43:23.149 +01:00 | INFO     | imod.mf6.model:from_file:603 - Initializing the GroundwaterFlowModel package...
-    2026-11-24 15:43:23.149 +01:00 | INFO     | imod.common.utilities.schemata:validate_with_error_message:132 - Beginning execution of imod.mf6.model._validate_options for object GroundwaterFlowModel...
-    2026-11-24 15:43:23.149 +01:00 | DEBUG    | imod.common.utilities.schemata:validate_with_error_message:132 - Finished execution of imod.mf6.model._validate_options  for object GroundwaterFlowModel in 0.00011992454528808594 seconds...
-    2026-11-24 15:43:23.149 +01:00 | DEBUG    | imod.mf6.model:from_file:603 - Successfully initialized the GroundwaterFlowModel in 0.00047779083251953125 seconds...
-    2026-11-24 15:43:23.394 +01:00 | DEBUG    | imod.data.sample_data:hondsrug_simulation:203 - Finished execution of imod.mf6.simulation.from_file  for object WindowsPath in 0.26058149337768555 seconds...
+    2026-12-21 16:23:58.090 +01:00 | INFO     | imod.data.sample_data:hondsrug_simulation:203 - Beginning execution of imod.mf6.simulation.from_file for object WindowsPath...
+    2026-12-21 16:23:58.092 +01:00 | INFO     | imod.logging.ilogger:log:101 - iMOD Python version in current environment: 1.2.0
+    2026-12-21 16:23:58.093 +01:00 | INFO     | imod.logging.ilogger:log:101 - No iMOD Python version information found in dumped simulation.
+    2026-12-21 16:23:58.105 +01:00 | INFO     | imod.mf6.model:from_file:603 - Initializing the GroundwaterFlowModel package...
+    2026-12-21 16:23:58.105 +01:00 | INFO     | imod.common.utilities.schemata:validate_with_error_message:132 - Beginning execution of imod.mf6.model._validate_options for object GroundwaterFlowModel...
+    2026-12-21 16:23:58.105 +01:00 | DEBUG    | imod.common.utilities.schemata:validate_with_error_message:132 - Finished execution of imod.mf6.model._validate_options  for object GroundwaterFlowModel in 0.00012230873107910156 seconds...
+    2026-12-21 16:23:58.105 +01:00 | DEBUG    | imod.mf6.model:from_file:603 - Successfully initialized the GroundwaterFlowModel in 0.0004475116729736328 seconds...
+    2026-12-21 16:23:58.310 +01:00 | DEBUG    | imod.data.sample_data:hondsrug_simulation:203 - Finished execution of imod.mf6.simulation.from_file  for object WindowsPath in 0.2197577953338623 seconds...
 
 
 
@@ -164,11 +164,11 @@ is slightly different than the Loguru output, but the information is similar.
 
  .. code-block:: none
 
-    imod: 2026-11-24 15:43:23,440 | INFO | sample_data.py:203 | 1004 >>> Beginning execution of imod.mf6.simulation.from_file for object WindowsPath...
-    imod: 2026-11-24 15:43:23,443 | INFO | ilogger.py:94 | 1004 >>> iMOD Python version in current environment: 1.2.0
-    imod: 2026-11-24 15:43:23,444 | INFO | ilogger.py:94 | 1004 >>> No iMOD Python version information found in dumped simulation.
-    imod: 2026-11-24 15:43:23,459 | INFO | model.py:603 | 1004 >>> Initializing the GroundwaterFlowModel package...
-    imod: 2026-11-24 15:43:23,460 | INFO | schemata.py:132 | 1004 >>> Beginning execution of imod.mf6.model._validate_options for object GroundwaterFlowModel...
+    imod: 2026-12-21 16:23:58,350 | INFO | sample_data.py:203 | 3704 >>> Beginning execution of imod.mf6.simulation.from_file for object WindowsPath...
+    imod: 2026-12-21 16:23:58,353 | INFO | ilogger.py:101 | 3704 >>> iMOD Python version in current environment: 1.2.0
+    imod: 2026-12-21 16:23:58,354 | INFO | ilogger.py:101 | 3704 >>> No iMOD Python version information found in dumped simulation.
+    imod: 2026-12-21 16:23:58,368 | INFO | model.py:603 | 3704 >>> Initializing the GroundwaterFlowModel package...
+    imod: 2026-12-21 16:23:58,368 | INFO | schemata.py:132 | 3704 >>> Beginning execution of imod.mf6.model._validate_options for object GroundwaterFlowModel...
 
 
 
@@ -181,7 +181,7 @@ simulations, to keep logging output organised for debugging and verification.
 Here, we also set `add_default_stream_handler=True`, which controls if logging
 output is also sent to the console.
 
-.. GENERATED FROM PYTHON SOURCE LINES 69-87
+.. GENERATED FROM PYTHON SOURCE LINES 69-88
 
 .. code-block:: Python
 
@@ -207,15 +207,28 @@ output is also sent to the console.
 
 
 
-.. rst-class:: sphx-glr-script-out
 
- .. code-block:: none
 
-    imod: 2026-11-24 15:43:23,740 | INFO | sample_data.py:203 | 1004 >>> Beginning execution of imod.mf6.simulation.from_file for object WindowsPath...
-    imod: 2026-11-24 15:43:23,745 | INFO | ilogger.py:94 | 1004 >>> iMOD Python version in current environment: 1.2.0
-    imod: 2026-11-24 15:43:23,746 | INFO | ilogger.py:94 | 1004 >>> No iMOD Python version information found in dumped simulation.
-    imod: 2026-11-24 15:43:23,761 | INFO | model.py:603 | 1004 >>> Initializing the GroundwaterFlowModel package...
-    imod: 2026-11-24 15:43:23,763 | INFO | schemata.py:132 | 1004 >>> Beginning execution of imod.mf6.model._validate_options for object GroundwaterFlowModel...
+
+
+.. GENERATED FROM PYTHON SOURCE LINES 89-95
+
+Closing a logger
+----------------
+
+When you are done logging, especially after logging to a file or redirecting
+``stdout`` to a file that has since been closed, you can close and remove the
+active logger's handlers directly:
+
+.. GENERATED FROM PYTHON SOURCE LINES 95-97
+
+.. code-block:: Python
+
+
+    imod.logging.logger.instance.close()
+
+
+
 
 
 
@@ -223,7 +236,7 @@ output is also sent to the console.
 
 .. rst-class:: sphx-glr-timing
 
-   **Total running time of the script:** (0 minutes 1.775 seconds)
+   **Total running time of the script:** (0 minutes 1.835 seconds)
 
 
 .. _sphx_glr_download_user-guide_13-logging.py:
