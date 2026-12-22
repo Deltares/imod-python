@@ -6,12 +6,10 @@ from typing import Any, cast
 
 import numpy as np
 
-import imod.logging
 from imod.common.statusinfo import StatusInfo, StatusInfoBase
 from imod.common.utilities.dataclass_type import DataclassType
 from imod.logging import init_log_decorator
 from imod.logging.logging_decorators import standard_log_decorator
-from imod.logging.loglevel import LogLevel
 from imod.mf6.buy import Buoyancy
 from imod.mf6.chd import ConstantHead
 from imod.mf6.dis import StructuredDiscretization
@@ -40,7 +38,10 @@ from imod.mf6.regrid.regrid_schemes import (
 from imod.mf6.riv import River
 from imod.mf6.sto import StorageCoefficient
 from imod.mf6.utilities.chd_concat import concat_layered_chd_packages
-from imod.mf6.utilities.imod5_converter import mask_topsystem_packages_with_ibound
+from imod.mf6.utilities.imod5_converter import (
+    _log_skipped_imod5_data,
+    mask_topsystem_packages_with_ibound,
+)
 from imod.mf6.validation_settings import ValidationSettings
 from imod.mf6.wel import LayeredWell, Well
 from imod.prepare.topsystem.default_allocation_methods import (
@@ -261,7 +262,8 @@ class GroundwaterFlowModel(Modflow6Model):
         Returns
         -------
         A GWF model containing the packages that could be imported form IMOD5. Users must still
-        add the OC package to the model.
+        add the OC package to the model. A warning is logged for the entries in
+        ``imod5_data`` which are not supported and therefore not converted.
 
         """
         if allocation_options is None:
@@ -335,13 +337,7 @@ class GroundwaterFlowModel(Modflow6Model):
 
         # now import the non-singleton packages'
         imod5_keys = list(imod5_data.keys())
-        isg_keys = [key for key in imod5_keys if key[0:3] in ("isg", "sfr")]
-        if isg_keys:
-            imod.logging.logger.log(
-                loglevel=LogLevel.WARNING,
-                message=f"ISG data is not converted, skipping: {isg_keys}",
-                additional_depth=0,
-            )
+        _log_skipped_imod5_data(imod5_keys)
 
         # import wells
         wel_times: StressPeriodTimesType = times if is_transient else "steady-state"

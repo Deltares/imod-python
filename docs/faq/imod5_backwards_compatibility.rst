@@ -40,6 +40,9 @@ Known issues
 Notes
 -----
 
+- :meth:`imod.mf6.Modflow6Simulation.from_imod5_data` logs a warning listing
+  the projectfile entries it skips. To see this warning, enable the logger with
+  :func:`imod.logging.configure`.
 - if STO package in projectfile is absent, an error is thrown when trying to write
   the :class:`imod.mf6.Modflow6Simulation` object to disk. This is due to the
   fact that the STO package is mandatory in iMOD Python. A workaround is to add a

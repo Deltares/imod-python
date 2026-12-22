@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
+import imod.logging
 from imod.common.interfaces.imodel import IModel
 from imod.common.interfaces.iregridpackage import IRegridPackage
 from imod.common.utilities.dataclass_type import DataclassType
@@ -12,12 +13,51 @@ from imod.common.utilities.regrid import (
     _regrid_package_data,
     regrid_imod5_cap_and_bnd_data,
 )
+from imod.logging.loglevel import LogLevel
 from imod.mf6.package import Package
 from imod.mf6.regrid.regrid_schemes import ConstantHeadRegridMethod
 from imod.mf6.utilities.mask import mask_topsystem
 from imod.typing import GridDataArray, GridDataDict, Imod5DataDict
 from imod.typing.grid import full_like
 from imod.util.regrid import RegridderWeightsCache
+
+# iMOD5 project file entries used by GroundwaterFlowModel.from_imod5_data. The
+# "extra" entry holds MetaSWAP files, used by MetaSwapModel.from_imod5_data.
+_IMOD5_CONVERTED_KEYS = (
+    "bnd",
+    "top",
+    "bot",
+    "khv",
+    "kva",
+    "ani",
+    "sto",
+    "shd",
+    "rch",
+    "cap",
+    "extra",
+)
+# Entries which may be numbered or named, e.g. "riv-1" or "wel-1-name"
+_IMOD5_CONVERTED_PREFIXES = ("wel", "ghb", "drn", "riv", "hfb", "chd")
+
+
+def _log_skipped_imod5_data(imod5_keys: list[str]) -> None:
+    """Log a warning for iMOD5 entries which are not converted."""
+    skipped_keys = [
+        key
+        for key in imod5_keys
+        if key not in _IMOD5_CONVERTED_KEYS
+        and key[0:3] not in _IMOD5_CONVERTED_PREFIXES
+    ]
+    if skipped_keys:
+        imod.logging.logger.log(
+            loglevel=LogLevel.WARNING,
+            message=(
+                "The following iMOD5 data is not supported and therefore not "
+                f"converted, skipping: {skipped_keys}. See the iMOD5 backwards "
+                "compatibility documentation for more information."
+            ),
+            additional_depth=0,
+        )
 
 
 def convert_ibound_to_idomain(

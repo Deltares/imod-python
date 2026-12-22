@@ -1880,7 +1880,9 @@ class Modflow6Simulation(collections.UserDict[str, Any], ISimulation):
         Returns
         -------
         Modflow6Simulation
-            Simulation prepared for MODFLOW6
+            Simulation prepared for MODFLOW6. A warning is logged for the
+            entries in ``imod5_data`` which are not supported and therefore not
+            converted.
 
         Examples
         --------
