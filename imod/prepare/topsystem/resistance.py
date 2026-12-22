@@ -84,14 +84,11 @@ def c_leakage(
     """
 
     def f(x: GridDataArray) -> GridDataArray:
-        """
-        two x times cotangens hyperbolicus of x
-        """
-        # Avoid overflow for large x values
-        # 20 is safe for 32 bit floats
-        x = x.where(~(x > 20.0), other=20.0)
-        exp2x = np.exp(2.0 * x)
-        return x * (exp2x + 1) / (exp2x - 1.0)
+        """Evaluate x * coth(x) with its limiting value of 1 at zero."""
+        # Avoid both exponential overflow for large x and cancellation near zero.
+        nonzero = x != 0.0
+        x_safe = x.where(nonzero, other=1.0)
+        return (x_safe / np.tanh(x_safe)).where(nonzero, other=1.0)
 
     # TODO: raise ValueError when cells are far from square?
     # Since method of average ditch distance will not work well

@@ -769,13 +769,19 @@ def test_distribute_ghb_conductance__above_surface_level(
     np.testing.assert_equal(actual, expected)
 
 
-@pytest.mark.parametrize("kh, kv", [(10.0, 1.0), (5.0, 5.0)])
-def test_c_leakage(kh, kv):
+@pytest.mark.parametrize(
+    "kh, kv, length",
+    [
+        (10.0, 1.0, 50.0),
+        (5.0, 5.0, 50.0),
+        (10.0, 1.0, 1.0),  # Widely spaced ditches: x_L > 20.
+    ],
+)
+def test_c_leakage(kh, kv, length):
     D = 5.0
     c0 = 2.0
     c1 = 100.0
     B = 2.0
-    length = 50.0
     dx = 100.0
     dy = -100.0
 
@@ -812,3 +818,15 @@ def test_c_leakage(kh, kv):
     # Check the radial resistance separately as well.
     actual_rad = c_radial(da(L), da(kh), da(kv), da(B), da(D))
     np.testing.assert_allclose(actual_rad.values, [[c_rad]])
+
+
+def test_c_leakage_near_full_coverage():
+    # The first cell is fully wetted (x_L = 0). In the second, x_L is
+    # small enough that exp(2 * x_L) rounds to 1 in single precision.
+    length = xr.DataArray([10.0, 9.999999], dims="x").astype(np.float32)
+    kh, kv, D, c0, c1, B, dx, dy = (
+        xr.full_like(length, v) for v in (10.0, 1.0, 5.0, 2.0, 100.0, 10.0, 10.0, -10.0)
+    )
+    actual = c_leakage(kh, kv, D, c0, c1, B, length, dx, dy)
+
+    np.testing.assert_allclose(actual, c0, atol=1e-5)

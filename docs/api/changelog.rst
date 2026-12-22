@@ -60,6 +60,10 @@ Fixed
 - :class:`imod.prepare.LayerRegridder` and :class:`imod.prepare.Voxelizer`
   included zeros in the ``minimum``, ``maximum`` and ``median`` methods when a
   target layer overlapped fewer source layers than the source had.
+- :func:`imod.prepare.c_leakage` underestimated resistance for widely spaced
+  ditches and could return NaN for nearly fully wetted cells in single
+  precision. The De Lange calculation now evaluates ``x * coth(x)`` without
+  clipping large arguments or losing precision near zero.
 - :func:`imod.prepare.c_leakage` swapped the horizontal and vertical
   conductivity in the radial resistance.
 - :func:`imod.prepare.linestring_to_trapezoid_zpolygons` swapped the bottom
