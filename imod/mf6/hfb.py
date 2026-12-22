@@ -686,7 +686,7 @@ class HorizontalFlowBarrierBase(BoundaryCondition, ILineDataPackage):
         """
         Loads an imod mf6 package from a file (currently only netcdf and zarr
         are supported). Note that it is expected that this file was saved with
-        imod.mf6.Package.dataset.to_netcdf(), as the checks upon package
+        imod.mf6.Package.to_file(), as the checks upon package
         initialization are not done again!
 
         Parameters

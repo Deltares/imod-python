@@ -1,5 +1,6 @@
 import abc
 from collections.abc import Mapping
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Self, final
 
@@ -32,6 +33,35 @@ EXCHANGE_PACKAGES = ("gwfgwf", "gwfgwt", "gwtgwt")
 UTIL_PACKAGES = ("ats", "hpc")
 
 
+def _open_dataset(path: Path, eager_load: bool, **kwargs: Any) -> xr.Dataset:
+    """
+    Open a NetCDF, Zarr, or zipped Zarr dataset from ``path``.
+
+    When ``eager_load`` is True, the dataset is loaded into memory and the
+    underlying file or ``ZipStore`` is closed before returning.
+    """
+    if path.suffix == ".zip":
+        context: AbstractContextManager[Any] = zarr.storage.ZipStore(path, mode="r")
+    else:
+        context = nullcontext(None)
+
+    with context as store:
+        if path.suffix == ".zip":
+            dataset = xr.open_zarr(store, **kwargs)
+        elif path.suffix == ".zarr":
+            dataset = xr.open_zarr(str(path), **kwargs)
+        else:
+            dataset = xr.open_dataset(path, chunks="auto", **kwargs)
+
+        if eager_load:
+            try:
+                dataset.load()
+            finally:
+                dataset.close()
+
+    return dataset
+
+
 class PackageBase(IPackageBase, abc.ABC):
     """
     This class is used for storing a collection of Xarray DataArrays or UgridDataArrays
@@ -40,6 +70,7 @@ class PackageBase(IPackageBase, abc.ABC):
     """
 
     _pkg_id = ""
+    _eager_load: bool = False
 
     # This method has been added to allow mock.patch to mock created objects
     # https://stackoverflow.com/questions/64737213/how-to-patch-the-new-method-of-a-class
@@ -85,7 +116,7 @@ class PackageBase(IPackageBase, abc.ABC):
     def from_file(cls, path: str | Path, **kwargs: Any) -> Self:
         """
         Loads an imod mf6 package from a file (currently only netcdf and zarr are supported).
-        Note that it is expected that this file was saved with imod.mf6.Package.dataset.to_netcdf(),
+        Note that it is expected that this file was saved with imod.mf6.Package.to_file(),
         as the checks upon package initialization are not done again!
 
         Parameters
@@ -118,14 +149,7 @@ class PackageBase(IPackageBase, abc.ABC):
         Refer to the xarray documentation for the possible keyword arguments.
         """
         path = Path(path)
-        if path.suffix in (".zip", ".zarr"):
-            if path.suffix == ".zip":
-                with zarr.storage.ZipStore(path, mode="r") as store:
-                    dataset = xr.open_zarr(store, **kwargs)
-            else:
-                dataset = xr.open_zarr(str(path), **kwargs)
-        else:
-            dataset = xr.open_dataset(path, chunks="auto", **kwargs)
+        dataset = _open_dataset(path, eager_load=cls._eager_load, **kwargs)
 
         if dataset.ugrid_roles.topology:
             dataset = xu.UgridDataset(dataset)

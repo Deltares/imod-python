@@ -65,6 +65,7 @@ class VerticesDiscretization(Package, IRegridPackage, IMaskingSettings):
     """
 
     _pkg_id = "disv"
+    _eager_load = True
 
     _init_schemata = {
         "top": [

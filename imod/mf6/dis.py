@@ -70,6 +70,7 @@ class StructuredDiscretization(Package, IRegridPackage, IMaskingSettings):
     """
 
     _pkg_id = "dis"
+    _eager_load = True
     _init_schemata = {
         "top": [
             DTypeSchema(np.floating),

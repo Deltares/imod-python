@@ -28,6 +28,11 @@ Fixed
 - :class:`imod.mf6.Evapotranspiration` wrote all options on one line, so
   MODFLOW 6 read only the first option. For example, ``save_flows`` had no
   effect. Each option is now on its own line.
+- :meth:`imod.mf6.StructuredDiscretization.from_file`,
+  :meth:`imod.mf6.VerticesDiscretization.from_file`, and
+  :meth:`imod.mf6.NodePropertyFlow.from_file` now load their datasets into
+  memory, preventing severe slowdowns when writing HFB and WEL packages from
+  reloaded simulations.
 - :class:`imod.mf6.Lake` wrote the connection width before the connection
   length. The connection data now has ``connlen`` before ``connwidth``, as
   MODFLOW 6 expects.

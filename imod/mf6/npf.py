@@ -245,6 +245,7 @@ class NodePropertyFlow(Package, IRegridPackage):
     """
 
     _pkg_id = "npf"
+    _eager_load = True
 
     _init_schemata = {
         "icelltype": [

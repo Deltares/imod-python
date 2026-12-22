@@ -197,3 +197,15 @@ def test_write_ascii_griddata_2d_3d(idomain_and_bottom, tmp_path):
     with open(directory / "disv/botm.dat") as f:
         bottom_content = f.readlines()
     assert len(bottom_content) == 3
+
+
+@pytest.mark.parametrize("engine", ["netcdf4", "zarr", "zarr.zip"])
+def test_from_file_loads_in_memory(idomain_and_bottom, tmp_path, engine):
+    idomain, bottom = idomain_and_bottom
+    disv = imod.mf6.VerticesDiscretization(top=200.0, bottom=bottom, idomain=idomain)
+
+    path = disv.to_file(tmp_path, "disv", engine=engine)
+    reloaded = imod.mf6.VerticesDiscretization.from_file(path)
+
+    assert reloaded.dataset.chunks == {}
+    xr.testing.assert_equal(reloaded.dataset.obj, disv.dataset.obj)
