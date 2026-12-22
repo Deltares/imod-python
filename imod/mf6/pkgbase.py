@@ -54,8 +54,10 @@ def _open_dataset(path: Path, eager_load: bool, **kwargs: Any) -> xr.Dataset:
             dataset = xr.open_dataset(path, chunks="auto", **kwargs)
 
         if eager_load:
-            dataset.load()
-            dataset.close()
+            try:
+                dataset.load()
+            finally:
+                dataset.close()
 
     return dataset
 
