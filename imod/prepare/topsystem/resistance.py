@@ -86,9 +86,10 @@ def c_leakage(
     def f(x: GridDataArray) -> GridDataArray:
         """Evaluate x * coth(x) with its limiting value of 1 at zero."""
         # Avoid both exponential overflow for large x and cancellation near zero.
-        nonzero = x != 0.0
-        x_safe = x.where(nonzero, other=1.0)
-        return (x_safe / np.tanh(x_safe)).where(nonzero, other=1.0)
+        # Below this threshold the first correction, x**2 / 3, rounds away.
+        near_zero = np.abs(x) < np.sqrt(np.finfo(x.dtype).eps)
+        x_safe = x.where(~near_zero, other=1.0)
+        return (x_safe / np.tanh(x_safe)).where(~near_zero, other=1.0)
 
     # TODO: raise ValueError when cells are far from square?
     # Since method of average ditch distance will not work well
