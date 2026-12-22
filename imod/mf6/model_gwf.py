@@ -52,6 +52,44 @@ from imod.typing import GridDataArray, Imod5DataDict, StressPeriodTimesType
 from imod.typing.grid import zeros_like
 from imod.util.regrid import RegridderWeightsCache
 
+# iMOD5 project file entries used by GroundwaterFlowModel.from_imod5_data. The
+# "extra" entry holds MetaSWAP files, used by MetaSwapModel.from_imod5_data.
+_IMOD5_CONVERTED_KEYS = (
+    "bnd",
+    "top",
+    "bot",
+    "khv",
+    "kva",
+    "ani",
+    "sto",
+    "shd",
+    "rch",
+    "cap",
+    "extra",
+)
+# Entries which may be numbered or named, e.g. "riv-1" or "wel-1-name"
+_IMOD5_CONVERTED_PREFIXES = ("wel", "ghb", "drn", "riv", "hfb", "chd")
+
+
+def _log_skipped_imod5_data(imod5_keys: list[str]) -> None:
+    """Log a warning for iMOD5 entries which are not converted."""
+    skipped_keys = [
+        key
+        for key in imod5_keys
+        if key not in _IMOD5_CONVERTED_KEYS
+        and key[0:3] not in _IMOD5_CONVERTED_PREFIXES
+    ]
+    if skipped_keys:
+        imod.logging.logger.log(
+            loglevel=LogLevel.WARNING,
+            message=(
+                "The following iMOD5 data is not supported and therefore not "
+                f"converted, skipping: {skipped_keys}. See the iMOD5 backwards "
+                "compatibility documentation for more information."
+            ),
+            additional_depth=0,
+        )
+
 
 class GroundwaterFlowModel(Modflow6Model):
     """
@@ -261,7 +299,8 @@ class GroundwaterFlowModel(Modflow6Model):
         Returns
         -------
         A GWF model containing the packages that could be imported form IMOD5. Users must still
-        add the OC package to the model.
+        add the OC package to the model. A warning is logged for the entries in
+        ``imod5_data`` which are not supported and therefore not converted.
 
         """
         if allocation_options is None:
@@ -335,13 +374,7 @@ class GroundwaterFlowModel(Modflow6Model):
 
         # now import the non-singleton packages'
         imod5_keys = list(imod5_data.keys())
-        isg_keys = [key for key in imod5_keys if key[0:3] in ("isg", "sfr")]
-        if isg_keys:
-            imod.logging.logger.log(
-                loglevel=LogLevel.WARNING,
-                message=f"ISG data is not converted, skipping: {isg_keys}",
-                additional_depth=0,
-            )
+        _log_skipped_imod5_data(imod5_keys)
 
         # import wells
         wel_times: StressPeriodTimesType = times if is_transient else "steady-state"

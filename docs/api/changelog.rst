@@ -21,6 +21,10 @@ Added
   without its associated files, and also returns the index column and the
   extension of the associated files. The old private name ``_read_ipf`` keeps
   working as an alias.
+- :meth:`imod.mf6.Modflow6Simulation.from_imod5_data` and
+  :meth:`imod.mf6.GroundwaterFlowModel.from_imod5_data` now log a warning
+  listing the iMOD5 project file entries which are not supported and therefore
+  skipped.
 
 Fixed
 ~~~~~

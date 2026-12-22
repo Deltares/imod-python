@@ -27,6 +27,7 @@ from imod.common.utilities.version import get_version
 from imod.logging import LoggerType, LogLevel
 from imod.mf6 import LayeredWell, Well
 from imod.mf6.model import Modflow6Model
+from imod.mf6.model_gwf import _log_skipped_imod5_data
 from imod.mf6.oc import OutputControl
 from imod.mf6.regrid.regrid_schemes import (
     DiscretizationRegridMethod,
@@ -752,6 +753,63 @@ def test_from_imod5__has_cap_data(imod5_dataset):
 
     assert "msw-rch" in gwf_model.keys()
     assert "msw-sprinkling" in gwf_model.keys()
+
+
+def _skipped_data_warnings(mock_log):
+    return [
+        call.kwargs["message"]
+        for call in mock_log.call_args_list
+        if call.kwargs["loglevel"] == LogLevel.WARNING
+        and "not supported and therefore not converted" in call.kwargs["message"]
+    ]
+
+
+@pytest.mark.unittest_jit
+def test_from_imod5__warns_for_skipped_data(imod5_dataset):
+    # Arrange
+    imod5_data = deepcopy(imod5_dataset[0])
+    period_data = imod5_dataset[1]
+    imod5_data["evt"] = {}
+    imod5_data["isg"] = {}
+    datelist = pd.date_range(start="1/1/1989", end="1/3/1989", freq="D")
+
+    # Act
+    with mock.patch.object(imod.logging.logger, "log") as mock_log:
+        Modflow6Simulation.from_imod5_data(imod5_data, period_data, datelist)
+
+    # Assert
+    messages = _skipped_data_warnings(mock_log)
+    assert len(messages) == 1
+    for key in ("evt", "isg", "pcg"):
+        assert f"'{key}'" in messages[0]
+    for key in ("bnd", "khv", "rch", "drn-1", "riv-1", "hfb-1"):
+        assert f"'{key}'" not in messages[0]
+
+
+@pytest.mark.parametrize(
+    "key, is_skipped",
+    [
+        ("chd-2", False),
+        ("ghb", False),
+        ("wel-1-wells", False),
+        ("cap", False),
+        ("extra", False),
+        ("evt", True),
+        ("olf", True),
+        ("sfr-1", True),
+        ("spy", True),
+        # Only a single system is converted for these packages
+        ("rch-2", True),
+    ],
+)
+def test_log_skipped_imod5_data(key, is_skipped):
+    with mock.patch.object(imod.logging.logger, "log") as mock_log:
+        _log_skipped_imod5_data(["bnd", key])
+
+    messages = _skipped_data_warnings(mock_log)
+    assert len(messages) == int(is_skipped)
+    if is_skipped:
+        assert f"['{key}']" in messages[0]
 
 
 @pytest.mark.unittest_jit
