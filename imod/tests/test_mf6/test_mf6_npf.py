@@ -325,3 +325,18 @@ def test_npf_from_imod5_settings(imod5_dataset, tmp_path):
     diff = npf_1.dataset["k"] - npf_2.dataset["k"]
     diff = xr.where(np.isnan(diff), 0, diff)
     assert diff.values.max() > 0.1
+
+
+@pytest.mark.parametrize("engine", ["netcdf4", "zarr"])
+def test_from_file_loads_in_memory(tmp_path, engine):
+    layer = [1, 2]
+    npf = imod.mf6.NodePropertyFlow(
+        icelltype=xr.DataArray([0, 0], {"layer": layer}, ("layer",)),
+        k=xr.DataArray([10.0, 20.0], {"layer": layer}, ("layer",)),
+    )
+
+    path = npf.to_file(tmp_path, "npf", engine=engine)
+    reloaded = imod.mf6.NodePropertyFlow.from_file(path)
+
+    assert reloaded.dataset.chunks == {}
+    xr.testing.assert_equal(reloaded.dataset, npf.dataset)

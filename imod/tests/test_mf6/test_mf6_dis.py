@@ -323,6 +323,18 @@ def test_write_ascii_griddata_2d_3d(idomain_and_bottom, tmp_path):
     assert len(bottom_content) == 1
 
 
+@pytest.mark.parametrize("engine", ["netcdf4", "zarr"])
+def test_from_file_loads_in_memory(idomain_and_bottom, tmp_path, engine):
+    idomain, bottom = idomain_and_bottom
+    dis = imod.mf6.StructuredDiscretization(top=200.0, bottom=bottom, idomain=idomain)
+
+    path = dis.to_file(tmp_path, "dis", engine=engine)
+    reloaded = imod.mf6.StructuredDiscretization.from_file(path)
+
+    assert reloaded.dataset.chunks == {}
+    xr.testing.assert_equal(reloaded.dataset, dis.dataset)
+
+
 def test_from_imod5_data__idomain_values(imod5_dataset):
     imod5_data = imod5_dataset[0]
 
