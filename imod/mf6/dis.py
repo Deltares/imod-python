@@ -1,5 +1,5 @@
 import pathlib
-from typing import TYPE_CHECKING, Any, Self, Union
+from typing import TYPE_CHECKING, Any, Union
 
 import numpy as np
 
@@ -70,6 +70,7 @@ class StructuredDiscretization(Package, IRegridPackage, IMaskingSettings):
     """
 
     _pkg_id = "dis"
+    _eager_load = True
     _init_schemata = {
         "top": [
             DTypeSchema(np.floating),
@@ -313,29 +314,3 @@ class StructuredDiscretization(Package, IRegridPackage, IMaskingSettings):
         except Exception as e:
             raise ValueError(f"package could not be regridded. {e}")
         return result
-
-    @classmethod
-    def from_file(cls, path: str | pathlib.Path, **kwargs: Any) -> Self:
-        """
-        Loads an imod mf6 package from a file (currently only netcdf and zarr
-        are supported) and loads the dataset into memory. Note that it is
-        expected that this file was saved with
-        imod.mf6.Package.to_file(), as the checks upon package
-        initialization are not done again!
-
-        Parameters
-        ----------
-        path : str, pathlib.Path
-            Path to the file.
-        **kwargs : keyword arguments
-            Arbitrary keyword arguments forwarded to ``xarray.open_dataset()``,
-            or ``xarray.open_zarr()``.
-
-        Returns
-        -------
-        package : imod.mf6.StructuredDiscretization
-            Returns a package with data loaded from file into memory.
-        """
-        instance = super().from_file(path, **kwargs)
-        instance.dataset.load()
-        return instance

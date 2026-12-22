@@ -323,7 +323,7 @@ def test_write_ascii_griddata_2d_3d(idomain_and_bottom, tmp_path):
     assert len(bottom_content) == 1
 
 
-@pytest.mark.parametrize("engine", ["netcdf4", "zarr"])
+@pytest.mark.parametrize("engine", ["netcdf4", "zarr", "zarr.zip"])
 def test_from_file_loads_in_memory(idomain_and_bottom, tmp_path, engine):
     idomain, bottom = idomain_and_bottom
     dis = imod.mf6.StructuredDiscretization(top=200.0, bottom=bottom, idomain=idomain)

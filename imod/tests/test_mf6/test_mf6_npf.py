@@ -327,7 +327,7 @@ def test_npf_from_imod5_settings(imod5_dataset, tmp_path):
     assert diff.values.max() > 0.1
 
 
-@pytest.mark.parametrize("engine", ["netcdf4", "zarr"])
+@pytest.mark.parametrize("engine", ["netcdf4", "zarr", "zarr.zip"])
 def test_from_file_loads_in_memory(tmp_path, engine):
     layer = [1, 2]
     npf = imod.mf6.NodePropertyFlow(

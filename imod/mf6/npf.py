@@ -1,5 +1,4 @@
-from pathlib import Path
-from typing import Any, Self, cast
+from typing import Any, cast
 
 import numpy as np
 import xarray as xr
@@ -246,6 +245,7 @@ class NodePropertyFlow(Package, IRegridPackage):
     """
 
     _pkg_id = "npf"
+    _eager_load = True
 
     _init_schemata = {
         "icelltype": [
@@ -533,29 +533,3 @@ class NodePropertyFlow(Package, IRegridPackage):
         pkg = cls(**cast(dict[str, Any], new_package_data), validate=True)
         pkg.dataset.load()  # Force dask dataset into memory
         return pkg
-
-    @classmethod
-    def from_file(cls, path: str | Path, **kwargs: Any) -> Self:
-        """
-        Loads an imod mf6 package from a file (currently only netcdf and zarr
-        are supported) and loads the dataset into memory. Note that it is
-        expected that this file was saved with
-        imod.mf6.Package.to_file(), as the checks upon package
-        initialization are not done again!
-
-        Parameters
-        ----------
-        path : str, pathlib.Path
-            Path to the file.
-        **kwargs : keyword arguments
-            Arbitrary keyword arguments forwarded to ``xarray.open_dataset()``,
-            or ``xarray.open_zarr()``.
-
-        Returns
-        -------
-        package : imod.mf6.NodePropertyFlow
-            Returns a package with data loaded from file into memory.
-        """
-        instance = super().from_file(path, **kwargs)
-        instance.dataset.load()
-        return instance
