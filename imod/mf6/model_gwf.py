@@ -6,12 +6,10 @@ from typing import Any, cast
 
 import numpy as np
 
-import imod.logging
 from imod.common.statusinfo import StatusInfo, StatusInfoBase
 from imod.common.utilities.dataclass_type import DataclassType
 from imod.logging import init_log_decorator
 from imod.logging.logging_decorators import standard_log_decorator
-from imod.logging.loglevel import LogLevel
 from imod.mf6.buy import Buoyancy
 from imod.mf6.chd import ConstantHead
 from imod.mf6.dis import StructuredDiscretization
@@ -40,7 +38,10 @@ from imod.mf6.regrid.regrid_schemes import (
 from imod.mf6.riv import River
 from imod.mf6.sto import StorageCoefficient
 from imod.mf6.utilities.chd_concat import concat_layered_chd_packages
-from imod.mf6.utilities.imod5_converter import mask_topsystem_packages_with_ibound
+from imod.mf6.utilities.imod5_converter import (
+    _log_skipped_imod5_data,
+    mask_topsystem_packages_with_ibound,
+)
 from imod.mf6.validation_settings import ValidationSettings
 from imod.mf6.wel import LayeredWell, Well
 from imod.prepare.topsystem.default_allocation_methods import (
@@ -51,44 +52,6 @@ from imod.schemata import TypeSchema
 from imod.typing import GridDataArray, Imod5DataDict, StressPeriodTimesType
 from imod.typing.grid import zeros_like
 from imod.util.regrid import RegridderWeightsCache
-
-# iMOD5 project file entries used by GroundwaterFlowModel.from_imod5_data. The
-# "extra" entry holds MetaSWAP files, used by MetaSwapModel.from_imod5_data.
-_IMOD5_CONVERTED_KEYS = (
-    "bnd",
-    "top",
-    "bot",
-    "khv",
-    "kva",
-    "ani",
-    "sto",
-    "shd",
-    "rch",
-    "cap",
-    "extra",
-)
-# Entries which may be numbered or named, e.g. "riv-1" or "wel-1-name"
-_IMOD5_CONVERTED_PREFIXES = ("wel", "ghb", "drn", "riv", "hfb", "chd")
-
-
-def _log_skipped_imod5_data(imod5_keys: list[str]) -> None:
-    """Log a warning for iMOD5 entries which are not converted."""
-    skipped_keys = [
-        key
-        for key in imod5_keys
-        if key not in _IMOD5_CONVERTED_KEYS
-        and key[0:3] not in _IMOD5_CONVERTED_PREFIXES
-    ]
-    if skipped_keys:
-        imod.logging.logger.log(
-            loglevel=LogLevel.WARNING,
-            message=(
-                "The following iMOD5 data is not supported and therefore not "
-                f"converted, skipping: {skipped_keys}. See the iMOD5 backwards "
-                "compatibility documentation for more information."
-            ),
-            additional_depth=0,
-        )
 
 
 class GroundwaterFlowModel(Modflow6Model):

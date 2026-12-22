@@ -27,7 +27,6 @@ from imod.common.utilities.version import get_version
 from imod.logging import LoggerType, LogLevel
 from imod.mf6 import LayeredWell, Well
 from imod.mf6.model import Modflow6Model
-from imod.mf6.model_gwf import _log_skipped_imod5_data
 from imod.mf6.oc import OutputControl
 from imod.mf6.regrid.regrid_schemes import (
     DiscretizationRegridMethod,
@@ -35,6 +34,7 @@ from imod.mf6.regrid.regrid_schemes import (
     StorageCoefficientRegridMethod,
 )
 from imod.mf6.simulation import Modflow6Simulation
+from imod.mf6.utilities.imod5_converter import _log_skipped_imod5_data
 from imod.prepare.topsystem.default_allocation_methods import (
     SimulationAllocationOptions,
     SimulationDistributingOptions,
