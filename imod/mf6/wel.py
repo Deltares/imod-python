@@ -1076,13 +1076,14 @@ class Well(GridAgnosticWell):
         # Initiate array of True with right shape to deal with case no spatial
         # selection needs to be done.
         in_bounds = np.full(ds.sizes["index"], True)
-        # Select all variables along "index" dimension
-        in_bounds &= values_within_range(ds["x"], x_min, x_max)
-        in_bounds &= values_within_range(ds["y"], y_min, y_max)
-        in_bounds &= values_within_range(ds["screen_top"], z_min, z_max)
-        in_bounds &= values_within_range(ds["screen_bottom"], z_min, z_max)
+        # Select all variables along "index" dimension. Don't use in-place "&=":
+        # with dask-backed data, the result can't be written into a NumPy array.
+        in_bounds = in_bounds & values_within_range(ds["x"], x_min, x_max)
+        in_bounds = in_bounds & values_within_range(ds["y"], y_min, y_max)
+        in_bounds = in_bounds & values_within_range(ds["screen_top"], z_min, z_max)
+        in_bounds = in_bounds & values_within_range(ds["screen_bottom"], z_min, z_max)
         # remove wells where the screen bottom and top are the same
-        in_bounds &= abs(ds["screen_bottom"] - ds["screen_top"]) > 1e-5
+        in_bounds = in_bounds & (abs(ds["screen_bottom"] - ds["screen_top"]) > 1e-5)
         # Replace dataset with reduced dataset based on booleans
         new.dataset = ds.loc[{"index": in_bounds}]
 
@@ -1445,10 +1446,11 @@ class LayeredWell(GridAgnosticWell):
         # Initiate array of True with right shape to deal with case no spatial
         # selection needs to be done.
         in_bounds = np.full(ds.sizes["index"], True)
-        # Select all variables along "index" dimension
-        in_bounds &= values_within_range(ds["x"], x_min, x_max)
-        in_bounds &= values_within_range(ds["y"], y_min, y_max)
-        in_bounds &= values_within_range(ds["layer"], layer_min, layer_max)
+        # Select all variables along "index" dimension. Don't use in-place "&=":
+        # with dask-backed data, the result can't be written into a NumPy array.
+        in_bounds = in_bounds & values_within_range(ds["x"], x_min, x_max)
+        in_bounds = in_bounds & values_within_range(ds["y"], y_min, y_max)
+        in_bounds = in_bounds & values_within_range(ds["layer"], layer_min, layer_max)
         # Replace dataset with reduced dataset based on booleans
         new.dataset = ds.loc[{"index": in_bounds}]
 

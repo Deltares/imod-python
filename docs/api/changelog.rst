@@ -83,6 +83,10 @@ Fixed
 - :func:`imod.visualize.pyvista.velocity_field` swapped x and y for a 3D ``z``,
   and changed the ``z`` array of the caller.
 - :class:`imod.visualize.StaticGridAnimation3D` did not show the mesh.
+- :meth:`imod.mf6.Well.clip_box` and :meth:`imod.mf6.LayeredWell.clip_box`
+  raised a ``NotImplementedError`` for lazily loaded (dask) data, for example
+  after :meth:`imod.mf6.Modflow6Simulation.from_file`. This also affected
+  ``clip_box`` of models and simulations.
 
 [1.2.1] - 2026-12-21
 --------------------

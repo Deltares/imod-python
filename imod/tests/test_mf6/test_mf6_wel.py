@@ -832,6 +832,59 @@ def test_clip_box__well_screen_by_layer(
     [BasicDisSettings(nlay=10, zstop=-10.0)],
     indirect=True,
 )
+def test_clip_box__well_dask(
+    well_high_lvl_test_data_stationary, parameterizable_basic_dis
+):
+    # Arrange
+    _, top, bottom = parameterizable_basic_dis
+    wel = imod.mf6.Well(*well_high_lvl_test_data_stationary)
+    wel_dask = imod.mf6.Well(*well_high_lvl_test_data_stationary)
+    wel_dask.dataset = wel_dask.dataset.chunk()
+
+    # Act & Assert
+    # Test clipping x & y
+    xy_args = {"x_min": 52.0, "x_max": 76.0, "y_max": 67.0}
+    expected = wel.clip_box(**xy_args).dataset
+    actual = wel_dask.clip_box(**xy_args).dataset
+    assert actual["rate"].chunks is not None
+    xr.testing.assert_identical(actual, expected)
+
+    # Test clipping with layers
+    layer_args = {"layer_max": 2, "top": top, "bottom": bottom}
+    expected = wel.clip_box(**layer_args).dataset
+    actual = wel_dask.clip_box(**layer_args).dataset
+    assert actual["rate"].chunks is not None
+    xr.testing.assert_identical(actual, expected)
+
+
+def test_clip_box__layered_well_dask(well_high_lvl_test_data_stationary):
+    # Arrange
+    x, y, _, _, rate_wel, concentration = well_high_lvl_test_data_stationary
+    layer = [1, 1, 1, 1, 1, 1, 9, 9, 9, 9, 9, 9]
+    wel = imod.mf6.LayeredWell(x, y, layer, rate_wel, concentration)
+    wel_dask = imod.mf6.LayeredWell(x, y, layer, rate_wel, concentration)
+    wel_dask.dataset = wel_dask.dataset.chunk()
+
+    # Act & Assert
+    # Test clipping x & y
+    xy_args = {"x_min": 52.0, "x_max": 76.0, "y_max": 67.0}
+    expected = wel.clip_box(**xy_args).dataset
+    actual = wel_dask.clip_box(**xy_args).dataset
+    assert actual["rate"].chunks is not None
+    xr.testing.assert_identical(actual, expected)
+
+    # Test clipping with layers
+    expected = wel.clip_box(layer_max=2).dataset
+    actual = wel_dask.clip_box(layer_max=2).dataset
+    assert actual["rate"].chunks is not None
+    xr.testing.assert_identical(actual, expected)
+
+
+@pytest.mark.parametrize(
+    "parameterizable_basic_dis",
+    [BasicDisSettings(nlay=10, zstop=-10.0)],
+    indirect=True,
+)
 def test_clip_box__high_lvl_transient(
     well_high_lvl_test_data_transient, parameterizable_basic_dis
 ):
