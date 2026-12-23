@@ -31,6 +31,9 @@ from imod.prepare.topsystem.conductance import (
     distribute_riv_conductance,
     split_conductance_with_infiltration_factor,
 )
+from imod.prepare.topsystem.default_allocation_methods import (
+    Imod5DistributingOptions,
+)
 from imod.schemata import (
     AllCoordsValueSchema,
     AllInsideNoDataSchema,
@@ -79,29 +82,21 @@ def clip_time_if_package(
 
 
 def rise_bottom_elevation_if_needed(
-    bottom_elevation: GridDataArray, bottom: GridDataArray, icelltype: GridDataArray
+    bottom_elevation: GridDataArray, layer_bottom: GridDataArray
 ) -> GridDataArray:
     """
-    Raise the river bottom to the layer bottom in convertible cells
-    (``icelltype != 0``), where it lies below the layer bottom.
-
-    MODFLOW 6 stops with an error if the river bottom is below the bottom of a
-    convertible cell. It accepts this in confined cells, so the river bottom is
-    kept there: raising it would reduce infiltration when the head drops below
-    the river bottom, and would deviate from iMOD5.
+    Raise the river bottom to the layer bottom, where it lies below the layer
+    bottom. ``layer_bottom`` has to be NaN in cells where the river bottom must
+    not be raised.
     """
-    convertible_bottom = bottom.where(icelltype != 0)
-    is_layer_bottom_above_bottom_elevation = (
-        convertible_bottom > bottom_elevation
-    ).any()
+    is_layer_bottom_above_bottom_elevation = (layer_bottom > bottom_elevation).any()
 
     if is_layer_bottom_above_bottom_elevation:
         logging.logger.warning(
-            "Note: riv bottom was detected below the bottom of a convertible cell. "
-            "Updated the riv's bottom."
+            "Note: riv bottom was detected below layer bottom. Updated the riv's bottom."
         )
         bottom_elevation, _ = align_interface_levels(
-            bottom_elevation, convertible_bottom, AlignLevelsMode.BOTTOMUP
+            bottom_elevation, layer_bottom, AlignLevelsMode.BOTTOMUP
         )
     return bottom_elevation
 
@@ -453,8 +448,17 @@ class River(TopSystemBoundaryCondition, IRegridPackage):
             )
             layered_data_drn["conductance"] = conductance.where(drn_allocated)
 
+        # MODFLOW 6 stops with an error if the river bottom is below the bottom
+        # of a convertible cell. It accepts this in confined cells, so the river
+        # bottom is kept there: raising it would reduce infiltration when the
+        # head drops below the river bottom. iMOD5 does the same, except for
+        # stage_to_riv_bot_drn_above (IDEFLAYER = 1), where it raises the river
+        # bottom in all cells.
+        layer_bottom = bottom
+        if allocation_option != ALLOCATION_OPTION.stage_to_riv_bot_drn_above:
+            layer_bottom = bottom.where(npf.dataset["icelltype"] != 0)
         layered_data_riv["bottom_elevation"] = rise_bottom_elevation_if_needed(
-            layered_data_riv["bottom_elevation"], bottom, npf.dataset["icelltype"]
+            layered_data_riv["bottom_elevation"], layer_bottom
         )
 
         if drop_empty_layers:
@@ -479,7 +483,7 @@ class River(TopSystemBoundaryCondition, IRegridPackage):
         time_min: datetime,
         time_max: datetime,
         allocation_option: ALLOCATION_OPTION,
-        distributing_option: DISTRIBUTING_OPTION,
+        distributing_option: DISTRIBUTING_OPTION = Imod5DistributingOptions.riv,
         regridder_types: RiverRegridMethod | None = None,
         regrid_cache: RegridderWeightsCache = RegridderWeightsCache(),
     ) -> tuple[Optional["River"], Drainage | None]:
@@ -513,8 +517,9 @@ class River(TopSystemBoundaryCondition, IRegridPackage):
             allocation option. If package data is assigned to a negative layer
             number, this option is overridden and set to
             ALLOCATION_OPTION.at_first_active.
-        distributing_option: DISTRIBUTING_OPTION
-            distributing option.
+        distributing_option: DISTRIBUTING_OPTION, optional
+            distributing option. Defaults to ``by_corrected_thickness``, the
+            default of iMOD5.
         regridder_types: RiverRegridMethod, optional
             Optional dataclass with regridder types for a specific variable.
             Use this to override default regridding methods.
