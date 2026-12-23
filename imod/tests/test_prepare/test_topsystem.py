@@ -812,3 +812,48 @@ def test_c_leakage(kh, kv):
     # Check the radial resistance separately as well.
     actual_rad = c_radial(da(L), da(kh), da(kv), da(B), da(D))
     np.testing.assert_allclose(actual_rad.values, [[c_rad]])
+
+
+def _da(value):
+    return xr.DataArray([[value]], coords={"y": [0.5], "x": [0.5]}, dims=("y", "x"))
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_c_leakage__large_argument(dtype):
+    kh, kv, D, c0, c1, B, length, dx, dy = (
+        _da(value).astype(dtype)
+        for value in (0.1, 0.1, 1.0, 1.0, 1.0, 2.0, 5.0, 100.0, -100.0)
+    )
+    # Ditch distance L is 1998 m, so that x_L is about 950. For such large
+    # arguments x * coth(x) equals x.
+    L = 1998.0
+    c1_prime = 11.0
+    x_L = L / (2.0 * np.sqrt(c1_prime * 0.1))
+    x_B = 1.0 / np.sqrt(0.1 * c1_prime / (c1_prime + 1.0))
+    c_L = (1.0 + c1_prime) * x_L + (L / 2.0) * x_B / np.tanh(x_B)
+    c_B = (c1_prime + 1.0) / (c_L - L / 2.0) * c_L
+    # The radial resistance is zero for these values.
+    expected = 1.0 / (0.001 / c_B + 0.999 / c_L) - c1_prime
+
+    with np.errstate(over="raise", invalid="raise"):
+        actual = c_leakage(kh, kv, D, c0, c1, B, length, dx, dy)
+
+    np.testing.assert_allclose(actual.values, [[expected]], rtol=1e-5)
+
+
+@pytest.mark.parametrize(
+    "c0, length",
+    [
+        (0.0, 50.0),  # No bed resistance: x_B is infinite
+        (2.0, 5000.0),  # Cell fully covered by water: x_L is zero
+    ],
+)
+def test_c_leakage__limits(c0, length):
+    actual = c_leakage(
+        *(
+            _da(value)
+            for value in (10.0, 1.0, 5.0, c0, 100.0, 2.0, length, 100.0, -100.0)
+        )
+    )
+
+    assert np.isfinite(actual.values).all()

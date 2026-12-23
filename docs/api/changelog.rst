@@ -71,6 +71,9 @@ Fixed
   target layer overlapped fewer source layers than the source had.
 - :func:`imod.prepare.c_leakage` swapped the horizontal and vertical
   conductivity in the radial resistance.
+- :func:`imod.prepare.c_leakage` computed wrong resistances when the distance
+  between water features, or their width, was large compared to the leakage
+  factor. The overflow protection capped ``x * coth(x)`` at 20.
 - :func:`imod.prepare.linestring_to_trapezoid_zpolygons` swapped the bottom
   elevations of the two vertices of each polygon. All barriers made from these
   polygons got the bottom of the other vertex, also when they were not clipped.
