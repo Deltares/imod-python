@@ -21,22 +21,41 @@ Added
   without its associated files, and also returns the index column and the
   extension of the associated files. The old private name ``_read_ipf`` keeps
   working as an alias.
+- :class:`imod.prepare.Imod5DistributingOptions` with the conductance
+  distributing methods which iMOD5 uses by default.
 - :meth:`imod.mf6.Modflow6Simulation.from_imod5_data` and
   :meth:`imod.mf6.GroundwaterFlowModel.from_imod5_data` now log a warning
   listing the iMOD5 project file entries which are not supported and therefore
   skipped.
 
+Changed
+~~~~~~~
+
+- iMOD5 imports distribute river conductance over model layers with
+  ``by_corrected_thickness`` by default, instead of
+  ``by_corrected_transmissivity``, as iMOD5 does. This applies to
+  :meth:`imod.mf6.River.from_imod5_data`, where ``distributing_option`` is now
+  optional, and to :meth:`imod.mf6.Modflow6Simulation.from_imod5_data` and
+  :meth:`imod.mf6.GroundwaterFlowModel.from_imod5_data`. To keep the old
+  results, pass ``distributing_options=SimulationDistributingOptions()``.
+  ``SimulationDistributingOptions`` itself and ``reallocate`` are unchanged.
+
 Fixed
 ~~~~~
 
+- River conductance was distributed over layers with the part of the river
+  stage above the model top included, so the first layer received too much.
+  The stage is now cut off at the model top, as iMOD5 does.
 - :meth:`imod.mf6.River.from_imod5_data` and the iMOD5 model and simulation
   imports silently dropped rivers where the river bottom was above the stage
   and a layer boundary lay between them. The river bottom is now lowered to the
   stage before cells are allocated, as iMOD5 does.
 - :meth:`imod.mf6.River.from_imod5_data` and :meth:`imod.mf6.River.reallocate`
   raised the river bottom to the layer bottom in all cells. This is now only
-  done in convertible cells (``icelltype != 0``), where MODFLOW 6 requires it.
-  Raising it in confined cells reduced river infiltration compared to iMOD5.
+  done in convertible cells (``icelltype != 0``), where MODFLOW 6 requires it,
+  and for ``ALLOCATION_OPTION.stage_to_riv_bot_drn_above``, as iMOD5 does.
+  Raising it in other confined cells reduced river infiltration compared to
+  iMOD5.
 - :class:`imod.mf6.Evapotranspiration` wrote all options on one line, so
   MODFLOW 6 read only the first option. For example, ``save_flows`` had no
   effect. Each option is now on its own line.
