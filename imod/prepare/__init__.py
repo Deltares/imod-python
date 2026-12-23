@@ -45,6 +45,7 @@ from imod.prepare.spatial import (
 from imod.prepare.topsystem import (
     ALLOCATION_OPTION,
     DISTRIBUTING_OPTION,
+    Imod5DistributingOptions,
     SimulationAllocationOptions,
     SimulationDistributingOptions,
     allocate_drn_cells,
