@@ -51,8 +51,10 @@ class DISTRIBUTING_OPTION(Enum):
       model layer hydraulic conductivities. This matches iMOD 5.6 DISTRCOND = 5
       option.
     * ``by_layer_transmissivity``: RIV, DRN, GHB. Distribute the conductance by
-      model layer transmissivity. This matches iMOD 5.6 DISTRCOND = 4 option,
-      even though the value of this enumerator differs.
+      model layer transmissivity. This matches iMOD 5.6 DISTRCOND = 4 option.
+
+    The values of the enumerators match the DISTRCOND values of iMOD 5.6, except
+    for ``by_crosscut_transmissivity``, which iMOD 5.6 does not have.
 
     For all options using crosscut thicknesses, a river stage above the model
     top is cut off at the model top.
@@ -63,9 +65,9 @@ class DISTRIBUTING_OPTION(Enum):
     equally = 1
     by_crosscut_thickness = 2
     by_layer_thickness = 3
-    by_crosscut_transmissivity = 4  # Not an iMOD 5.6 option
+    by_layer_transmissivity = 4
     by_conductivity = 5
-    by_layer_transmissivity = 9  # DISTRCOND = 4 in iMOD 5.6
+    by_crosscut_transmissivity = 9  # Not an iMOD 5.6 option
 
 
 PLANAR_GRID = (
