@@ -604,11 +604,10 @@ class Package(PackageBase, IPackage, abc.ABC):
             the names of the attribbutes of a dataset that are grids.
         """
         result = {}
-        all_non_grid_data = list(self.dataset.keys())
-        for name in (
-            gridname for gridname in grid_names if gridname in all_non_grid_data
-        ):
-            all_non_grid_data.remove(name)
+        all_non_grid_data: list[str] = [str(key) for key in self.dataset.keys()]
+        for gridname in grid_names:
+            if gridname in all_non_grid_data:
+                all_non_grid_data.remove(gridname)
 
         name = "repeat_stress"
         if name in all_non_grid_data:
