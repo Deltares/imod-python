@@ -85,13 +85,11 @@ def c_leakage(
 
     def f(x: GridDataArray) -> GridDataArray:
         """
-        two x times cotangens hyperbolicus of x
+        x times cotangens hyperbolicus of x
         """
-        # Avoid overflow for large x values
-        # 20 is safe for 32 bit floats
-        x = x.where(~(x > 20.0), other=20.0)
-        exp2x = np.exp(2.0 * x)
-        return x * (exp2x + 1) / (exp2x - 1.0)
+        # x / tanh(x) does not overflow for large x. The limit at x = 0 is 1.
+        x_safe = x.where(x != 0.0, other=1.0)
+        return (x_safe / np.tanh(x_safe)).where(x != 0.0, other=1.0)
 
     # TODO: raise ValueError when cells are far from square?
     # Since method of average ditch distance will not work well
@@ -114,7 +112,10 @@ def c_leakage(
 
     # Compute feeding resistance
     c_rad = c_radial(L, kh, kv, B, D)
-    c_L = (c0 + c1_prime) * f(x_L) + (c0 * L / B) * f(x_B)
+    # Without bed resistance x_B is infinite, and the limit of this term is zero.
+    ditch_term = (c0 * L / B) * f(x_B)
+    ditch_term = ditch_term.where((x_B != np.inf) | (c0 != 0.0), other=0.0)
+    c_L = (c0 + c1_prime) * f(x_L) + ditch_term
     c_B = (c1_prime + c0) / (c_L - c0 * L / B) * c_L
     # total feeding resistance equals the harmonic mean of resistances below
     # ditch (B) and field (L) plus the radical resistance
