@@ -34,6 +34,7 @@ Prepare model input
 
     ALLOCATION_OPTION
     DISTRIBUTING_OPTION
+    Imod5DistributingOptions
     SimulationAllocationOptions
     SimulationDistributingOptions
     allocate_drn_cells

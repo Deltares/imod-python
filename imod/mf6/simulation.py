@@ -55,6 +55,7 @@ from imod.mf6.validation_settings import ValidationSettings
 from imod.mf6.write_context import WriteContext
 from imod.prepare.partition import create_partition_labels
 from imod.prepare.topsystem.default_allocation_methods import (
+    Imod5DistributingOptions,
     SimulationAllocationOptions,
     SimulationDistributingOptions,
 )
@@ -1865,7 +1866,8 @@ class Modflow6Simulation(collections.UserDict[str, Any], ISimulation):
         distributing_options: SimulationDistributingOptions, optional
             object containing the conductivity distribution options per package
             type. If you want a package to have a different allocation option,
-            then it should be imported separately.
+            then it should be imported separately. Defaults to
+            :class:`imod.prepare.Imod5DistributingOptions`.
         regridder_types: dict[str, RegridMethodType]
             the key is the package name. The value is the RegridMethodType
             object containing the settings for regridding the package with the
@@ -1943,7 +1945,7 @@ class Modflow6Simulation(collections.UserDict[str, Any], ISimulation):
         if allocation_options is None:
             allocation_options = SimulationAllocationOptions()
         if distributing_options is None:
-            distributing_options = SimulationDistributingOptions()
+            distributing_options = Imod5DistributingOptions()
         if regridder_types is None:
             regridder_types = {}
 

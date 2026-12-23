@@ -672,6 +672,8 @@ def test_import_river_from_imod5(imod5_dataset, tmp_path):
     target_dis = StructuredDiscretization.from_imod5_data(imod5_data)
     grid = target_dis.dataset["idomain"]
     target_npf = NodePropertyFlow.from_imod5_data(imod5_data, grid)
+    # River bottoms are only raised to the layer bottom in convertible cells.
+    target_npf["icelltype"] = 1
 
     (riv, drn) = imod.mf6.River.from_imod5_data(
         "riv-1",
@@ -716,6 +718,8 @@ def test_import_river_from_imod5__negative_layer(imod5_dataset, tmp_path):
     target_dis = StructuredDiscretization.from_imod5_data(imod5_data)
     grid = target_dis.dataset["idomain"]
     target_npf = NodePropertyFlow.from_imod5_data(imod5_data, grid)
+    # River bottoms are only raised to the layer bottom in convertible cells.
+    target_npf["icelltype"] = 1
 
     # Gather reference packages (for negative layers, allocation option
     # "at_first_active" should be taken)
@@ -874,6 +878,8 @@ def test_import_river_from_imod5__period_data(imod5_dataset_periods, tmp_path):
     target_dis = StructuredDiscretization.from_imod5_data(imod5_data, validate=False)
     grid = target_dis.dataset["idomain"]
     target_npf = NodePropertyFlow.from_imod5_data(imod5_data, grid)
+    # River bottoms are only raised to the layer bottom in convertible cells.
+    target_npf["icelltype"] = 1
 
     original_infiltration_factor = imod5_data["riv-1"]["infiltration_factor"]
     imod5_data["riv-1"]["infiltration_factor"] = ones_like(original_infiltration_factor)
@@ -995,3 +1001,102 @@ def test_import_river_from_imod5__transient_data(imod5_dataset_transient):
     assert riv_time[-1] == np.datetime64("2003-01-01")
     assert drn_time[0] == np.datetime64("2000-04-01")
     assert drn_time[-1] == np.datetime64("2003-01-01")
+
+
+def import_two_layer_river(stage, bottom_elevation, icelltype, k=(1.0, 1.0), **options):
+    """
+    Import a planar iMOD5 river into two layers: layer 1 spans 2.0 to 1.0 and
+    layer 2 spans 1.0 to 0.0.
+    """
+    coords = {
+        "layer": [1, 2],
+        "y": [1.5, 0.5],
+        "x": [0.5, 1.5],
+        "dx": 1.0,
+        "dy": -1.0,
+    }
+    dims = ("layer", "y", "x")
+    layered = xr.DataArray(np.ones((2, 2, 2)), coords=coords, dims=dims)
+    planar = layered.sel(layer=[1]).assign_coords(layer=[0])
+    layer_bottom = xr.DataArray([1.0, 0.0], coords={"layer": [1, 2]}, dims="layer")
+
+    target_dis = StructuredDiscretization(
+        top=2.0, bottom=layer_bottom * layered, idomain=layered.astype(int)
+    )
+    target_npf = NodePropertyFlow(
+        icelltype=icelltype, k=xr.DataArray(list(k), layer_bottom.coords) * layered
+    )
+    imod5_data = {
+        "riv-1": {
+            "stage": planar * stage,
+            "conductance": planar * 100.0,
+            "bottom_elevation": planar * bottom_elevation,
+            "infiltration_factor": planar,
+        }
+    }
+    options.setdefault("allocation_option", SimulationAllocationOptions.riv)
+    riv, _ = imod.mf6.River.from_imod5_data(
+        "riv-1",
+        imod5_data,
+        {},
+        target_dis,
+        target_npf,
+        time_min=datetime(2000, 1, 1),
+        time_max=datetime(2001, 1, 1),
+        **options,
+    )
+    return riv
+
+
+@pytest.mark.unittest_jit
+def test_import_river_from_imod5__default_distributing_option():
+    """
+    Without a distributing option, conductance is distributed like iMOD5 does by
+    default: by corrected thickness, so the conductivity has no influence.
+    """
+    riv = import_two_layer_river(
+        stage=1.5, bottom_elevation=0.5, icelltype=0, k=(3.0, 1.0)
+    )
+
+    np.testing.assert_allclose(riv["conductance"], 50.0)
+
+
+@pytest.mark.unittest_jit
+def test_import_river_from_imod5__bottom_elevation_above_stage():
+    """
+    A river bottom above the stage, with a layer boundary in between, must not
+    remove the river. The bottom is lowered to the stage, as iMOD5 does.
+    """
+    riv = import_two_layer_river(stage=0.5, bottom_elevation=1.5, icelltype=0)
+
+    assert riv is not None
+    np.testing.assert_array_equal(riv["layer"], [2])
+    np.testing.assert_allclose(riv["bottom_elevation"], 0.5)
+    np.testing.assert_allclose(riv["conductance"], 100.0)
+
+
+@pytest.mark.unittest_jit
+@pytest.mark.parametrize(
+    "icelltype, allocation_option, expected_bottom",
+    [
+        (0, ALLOCATION_OPTION.stage_to_riv_bot, 0.5),
+        (1, ALLOCATION_OPTION.stage_to_riv_bot, 1.0),
+        (0, ALLOCATION_OPTION.stage_to_riv_bot_drn_above, 1.0),
+    ],
+)
+def test_import_river_from_imod5__bottom_elevation_below_layer_bottom(
+    icelltype, allocation_option, expected_bottom
+):
+    """
+    The river bottom is raised to the layer bottom in convertible cells, and in
+    all cells for stage_to_riv_bot_drn_above, as iMOD5 does.
+    """
+    riv = import_two_layer_river(
+        stage=1.5,
+        bottom_elevation=0.5,
+        icelltype=icelltype,
+        allocation_option=allocation_option,
+    )
+
+    np.testing.assert_allclose(riv["bottom_elevation"].sel(layer=1), expected_bottom)
+    np.testing.assert_allclose(riv["bottom_elevation"].sel(layer=2), 0.5)

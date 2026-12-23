@@ -13,6 +13,7 @@ from imod.prepare.topsystem.conductance import (
     split_conductance_with_infiltration_factor,
 )
 from imod.prepare.topsystem.default_allocation_methods import (
+    Imod5DistributingOptions,
     SimulationAllocationOptions,
     SimulationDistributingOptions,
 )

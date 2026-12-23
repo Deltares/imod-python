@@ -46,13 +46,18 @@ class DISTRIBUTING_OPTION(Enum):
       crosscut transmissivity. Crosscut thicknesses are used to compute
       transmissivities. The crosscut thicknesses is computed based on the
       overlap of bottom_elevation over the bottom allocated layer. Same holds
-      for the stage and top allocated layer. This matches iMOD 5.6 DISTRCOND = 4
-      option.
+      for the stage and top allocated layer. This has no equivalent in iMOD 5.6.
     * ``by_conductivity``: RIV, DRN, GHB. Distribute the conductance weighted by
       model layer hydraulic conductivities. This matches iMOD 5.6 DISTRCOND = 5
       option.
     * ``by_layer_transmissivity``: RIV, DRN, GHB. Distribute the conductance by
-      model layer transmissivity. This has no equivalent in iMOD 5.6.
+      model layer transmissivity. This matches iMOD 5.6 DISTRCOND = 4 option.
+
+    The values of the enumerators match the DISTRCOND values of iMOD 5.6, except
+    for ``by_crosscut_transmissivity``, which iMOD 5.6 does not have.
+
+    For all options using crosscut thicknesses, a river stage above the model
+    top is cut off at the model top.
     """
 
     by_corrected_transmissivity = -1
@@ -60,9 +65,9 @@ class DISTRIBUTING_OPTION(Enum):
     equally = 1
     by_crosscut_thickness = 2
     by_layer_thickness = 3
-    by_crosscut_transmissivity = 4
+    by_layer_transmissivity = 4
     by_conductivity = 5
-    by_layer_transmissivity = 9  # Not an iMOD 5.6 option
+    by_crosscut_transmissivity = 9  # Not an iMOD 5.6 option
 
 
 PLANAR_GRID = (
@@ -352,6 +357,19 @@ def _compute_layer_thickness(
     return thickness.where(allocated)
 
 
+def _limit_to_model_top(
+    bc_top: GridDataArray, top_layered: GridDataArray
+) -> GridDataArray:
+    """
+    Cut off the top of a boundary condition at the model top. Without this, a
+    river stage above the model top adds thickness to the first layer which
+    does not exist, so this layer receives too much conductance. iMOD5 also
+    only counts the part inside the model.
+    """
+    model_top = top_layered.sel(layer=min(top_layered.coords["layer"]), drop=True)
+    return bc_top.where(~(bc_top > model_top), model_top)
+
+
 @preserve_gridtype
 def _compute_crosscut_thickness(
     allocated: GridDataArray,
@@ -363,7 +381,8 @@ def _compute_crosscut_thickness(
     """
     Compute 3D grid of thicknesses crosscut by boundary condition (river/drain)
     in allocated cells. So the thickness in the upper allocated layer is bc_top
-    - bottom and the lower allocated layer is top - bc_bottom.
+    - bottom and the lower allocated layer is top - bc_bottom. ``bc_top`` is cut
+    off at the model top.
     """
     if (bc_top is None) & (bc_bottom is None):
         raise ValueError("`bc_top` and `bc_bottom` cannot both be None.")
@@ -373,7 +392,13 @@ def _compute_crosscut_thickness(
     thickness = layer_thickness.copy()
     outside = zeros_like(allocated).astype(bool)
 
+    # Compare before bc_top is cut off, so that a boundary condition completely
+    # above the model is not seen as one with equal top and bottom.
+    if (bc_top is not None) and (bc_bottom is not None):
+        bc_top_equals_bc_bottom = bc_top == bc_bottom
+
     if bc_top is not None:
+        bc_top = _limit_to_model_top(bc_top, top_layered)
         top_is_above_lower_bound = get_above_lower_bound(bc_top, top_layered)
         upper_layer_bc = top_is_above_lower_bound & (bc_top > bottom)
         outside = outside | (bc_top < bottom)
@@ -394,7 +419,6 @@ def _compute_crosscut_thickness(
 
     # Deal with case where bc_top and bc_bottom are equal.
     if (bc_top is not None) and (bc_bottom is not None):
-        bc_top_equals_bc_bottom = bc_top == bc_bottom
         thickness = thickness.where(~bc_top_equals_bc_bottom, layer_thickness)
 
     thickness = thickness.where(~outside, np.nan)
@@ -423,6 +447,7 @@ def _compute_correction_factor(
 
     if bc_top is not None:
         PLANAR_GRID.validate(bc_top)
+        bc_top = _limit_to_model_top(bc_top, top_layered)
         top_is_above_lower_bound = get_above_lower_bound(bc_top, top_layered)
         upper_layer_bc = top_is_above_lower_bound & (bc_top > bottom)
         # Computing vertical midpoint of river crosscutting layers.
@@ -455,11 +480,11 @@ def _distribute_weights__by_corrected_transmissivity(
     bc_bottom: GridDataArray | None = None,
 ) -> GridDataArray:
     """
-    Distribute conductances according to default method in iMOD 5.6, as
-    described on page 690 of the iMOD 5.6 manual (but then to distribute WEL
-    rates). The method uses crosscut thicknesses to compute transmissivities.
-    Furthermore it corrects distribution weights for the mismatch between the
-    midpoints of crosscut areas and layer midpoints.
+    Distribute conductances like iMOD 5.6 does with DISTRCOND = -1, based on
+    page 690 of the iMOD 5.6 manual (but then to distribute WEL rates). The
+    method uses crosscut thicknesses to compute transmissivities. Furthermore it
+    corrects distribution weights for the mismatch between the midpoints of
+    crosscut areas and layer midpoints.
     """
     crosscut_thickness = _compute_crosscut_thickness(
         allocated, top, bottom, bc_top=bc_top, bc_bottom=bc_bottom
@@ -478,11 +503,11 @@ def _distribute_weights__by_corrected_thickness(
     bc_bottom: GridDataArray | None = None,
 ) -> GridDataArray:
     """
-    Distribute conductances according to default method in iMOD 5.6, as
-    described on page 690 of the iMOD 5.6 manual (but then to distribute WEL
-    rates). The method uses crosscut thicknesses to compute transmissivities.
-    Furthermore it corrects distribution weights for the mismatch between the
-    midpoints of crosscut areas and layer midpoints.
+    Distribute conductances according to the default method in iMOD 5.6
+    (DISTRCOND = 0), based on page 690 of the iMOD 5.6 manual (but then to
+    distribute WEL rates). The method uses crosscut thicknesses. Furthermore it
+    corrects distribution weights for the mismatch between the midpoints of
+    crosscut areas and layer midpoints.
     """
     crosscut_thickness = _compute_crosscut_thickness(
         allocated, top, bottom, bc_top=bc_top, bc_bottom=bc_bottom

@@ -5,6 +5,7 @@ from pytest_cases import parametrize_with_cases
 
 from imod.prepare.topsystem import (
     ALLOCATION_OPTION,
+    DISTRIBUTING_OPTION,
     allocate_drn_cells,
     allocate_ghb_cells,
     allocate_rch_cells,
@@ -740,6 +741,38 @@ def test_distribute_riv_conductance__stage_equal_to_bottom_elevation_equal_to_bo
     actual = take_nth_layer_column(actual_da, 0)
 
     np.testing.assert_equal(actual, expected)
+
+
+@pytest.mark.parametrize(
+    "option, expected",
+    [
+        (DISTRIBUTING_OPTION.by_crosscut_thickness, [2 / 3, 1 / 3]),
+        (DISTRIBUTING_OPTION.by_corrected_thickness, [0.8, 0.2]),
+    ],
+)
+def test_distribute_riv_conductance__stage_above_model_top(option, expected):
+    """
+    Only the part of the river inside the model is crosscut, as in iMOD5. The
+    stage is 1.0 above the model top: layer 1 (2.0 to 1.0) is fully crosscut,
+    layer 2 (1.0 to 0.0) half.
+    """
+    coords = {"layer": [1, 2], "y": [1.5, 0.5], "x": [0.5, 1.5]}
+    layered = xr.DataArray(np.ones((2, 2, 2)), coords=coords, dims=("layer", "y", "x"))
+    planar = layered.sel(layer=1, drop=True)
+    layer_bottom = xr.DataArray([1.0, 0.0], coords={"layer": [1, 2]}, dims="layer")
+
+    actual = distribute_riv_conductance(
+        option,
+        layered.astype(bool),
+        planar,
+        planar * 2.0,
+        layer_bottom * layered,
+        layered,
+        planar * 3.0,
+        planar * 0.5,
+    )
+
+    np.testing.assert_allclose(take_nth_layer_column(actual, 0), expected)
 
 
 @parametrize_with_cases(

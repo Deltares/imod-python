@@ -27,6 +27,7 @@ from imod.common.utilities.version import get_version
 from imod.logging import LoggerType, LogLevel
 from imod.mf6 import LayeredWell, Well
 from imod.mf6.model import Modflow6Model
+from imod.mf6.model_gwf import GroundwaterFlowModel
 from imod.mf6.oc import OutputControl
 from imod.mf6.regrid.regrid_schemes import (
     DiscretizationRegridMethod,
@@ -35,6 +36,7 @@ from imod.mf6.regrid.regrid_schemes import (
 )
 from imod.mf6.simulation import Modflow6Simulation
 from imod.mf6.utilities.imod5_converter import _log_skipped_imod5_data
+from imod.prepare.topsystem.conductance import DISTRIBUTING_OPTION
 from imod.prepare.topsystem.default_allocation_methods import (
     SimulationAllocationOptions,
     SimulationDistributingOptions,
@@ -885,6 +887,37 @@ def test_import_from_imod5__well_steady_state(imod5_dataset):
     # Teardown
     # Reassign storage package again
     imod5_data["sto"] = sto
+
+
+@pytest.mark.unittest_jit
+@pytest.mark.parametrize(
+    "importer",
+    [
+        GroundwaterFlowModel.from_imod5_data,
+        lambda *args, **kwargs: Modflow6Simulation.from_imod5_data(*args, **kwargs)[
+            "imported_model"
+        ],
+    ],
+    ids=["model", "simulation"],
+)
+def test_import_from_imod5__default_river_distribution(imod5_dataset, importer):
+    """
+    Without distributing options, iMOD5 imports distribute river conductance by
+    corrected thickness, the default of iMOD5.
+    """
+    imod5_data = imod5_dataset[0]
+    period_data = imod5_dataset[1]
+    times = [datetime(2000, 1, 1), datetime(2001, 1, 1)]
+    options = SimulationDistributingOptions(
+        riv=DISTRIBUTING_OPTION.by_corrected_thickness
+    )
+
+    expected = importer(imod5_data, period_data, times, distributing_options=options)
+    actual = importer(imod5_data, period_data, times)
+
+    xr.testing.assert_equal(
+        actual["riv-1riv"]["conductance"], expected["riv-1riv"]["conductance"]
+    )
 
 
 @pytest.mark.unittest_jit

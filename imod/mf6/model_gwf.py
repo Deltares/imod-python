@@ -45,6 +45,7 @@ from imod.mf6.utilities.imod5_converter import (
 from imod.mf6.validation_settings import ValidationSettings
 from imod.mf6.wel import LayeredWell, Well
 from imod.prepare.topsystem.default_allocation_methods import (
+    Imod5DistributingOptions,
     SimulationAllocationOptions,
     SimulationDistributingOptions,
 )
@@ -252,7 +253,8 @@ class GroundwaterFlowModel(Modflow6Model):
         distributing_options: SimulationDistributingOptions
             object containing the conductivity distribution options per package type.
             If you want a package to have a different allocation option,
-            then it should be imported separately
+            then it should be imported separately. Defaults to
+            :class:`imod.prepare.Imod5DistributingOptions`.
         regridder_types:  dict[str, RegridMethodType]
             the key is the package name. The value is a subclass of RegridMethodType.
         target_grid: GridDataArray, optional
@@ -269,7 +271,7 @@ class GroundwaterFlowModel(Modflow6Model):
         if allocation_options is None:
             allocation_options = SimulationAllocationOptions()
         if distributing_options is None:
-            distributing_options = SimulationDistributingOptions()
+            distributing_options = Imod5DistributingOptions()
         if regridder_types is None:
             regridder_types = {}
 
