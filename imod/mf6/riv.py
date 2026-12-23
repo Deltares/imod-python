@@ -79,21 +79,52 @@ def clip_time_if_package(
 
 
 def rise_bottom_elevation_if_needed(
-    bottom_elevation: GridDataArray, bottom: GridDataArray
+    bottom_elevation: GridDataArray, bottom: GridDataArray, icelltype: GridDataArray
 ) -> GridDataArray:
     """
-    Due to regridding, the bottom_elevation could be less than the
-    layer bottom, so here we overwrite it with bottom if that's
-    the case.
+    Raise the river bottom to the layer bottom in convertible cells
+    (``icelltype != 0``), where it lies below the layer bottom.
+
+    MODFLOW 6 stops with an error if the river bottom is below the bottom of a
+    convertible cell. It accepts this in confined cells, so the river bottom is
+    kept there: raising it would reduce infiltration when the head drops below
+    the river bottom, and would deviate from iMOD5.
     """
-    is_layer_bottom_above_bottom_elevation = (bottom > bottom_elevation).any()
+    convertible_bottom = bottom.where(icelltype != 0)
+    is_layer_bottom_above_bottom_elevation = (
+        convertible_bottom > bottom_elevation
+    ).any()
 
     if is_layer_bottom_above_bottom_elevation:
         logging.logger.warning(
-            "Note: riv bottom was detected below model bottom. Updated the riv's bottom."
+            "Note: riv bottom was detected below the bottom of a convertible cell. "
+            "Updated the riv's bottom."
         )
         bottom_elevation, _ = align_interface_levels(
-            bottom_elevation, bottom, AlignLevelsMode.BOTTOMUP
+            bottom_elevation, convertible_bottom, AlignLevelsMode.BOTTOMUP
+        )
+    return bottom_elevation
+
+
+def _lower_bottom_elevation_to_stage(
+    bottom_elevation: GridDataArray, stage: GridDataArray
+) -> GridDataArray:
+    """
+    Lower the river bottom to the stage where it lies above the stage.
+
+    This has to happen before allocating cells. Allocation selects the layers
+    between stage and river bottom, so an inverted pair separated by a layer
+    boundary matches no layer and the river would silently disappear. Such pairs
+    can already exist in the input data, and regridding stage and bottom
+    separately preserves them. :meth:`River.cleanup` cannot restore these
+    rivers afterwards. iMOD5 lowers the bottom to the stage as well.
+    """
+    if (bottom_elevation > stage).any():
+        logging.logger.warning(
+            "Note: riv bottom was detected above stage. Updated the riv's bottom."
+        )
+        _, bottom_elevation = align_interface_levels(
+            stage, bottom_elevation, AlignLevelsMode.TOPDOWN
         )
     return bottom_elevation
 
@@ -423,7 +454,7 @@ class River(TopSystemBoundaryCondition, IRegridPackage):
             layered_data_drn["conductance"] = conductance.where(drn_allocated)
 
         layered_data_riv["bottom_elevation"] = rise_bottom_elevation_if_needed(
-            layered_data_riv["bottom_elevation"], bottom
+            layered_data_riv["bottom_elevation"], bottom, npf.dataset["icelltype"]
         )
 
         if drop_empty_layers:
@@ -513,6 +544,11 @@ class River(TopSystemBoundaryCondition, IRegridPackage):
         # Pop infiltration_factor to avoid unnecessarily allocating and
         # distributing it.
         infiltration_factor = regridded_riv_pkg_data.pop("infiltration_factor")
+        # Lower the river bottom to the stage where necessary to match iMOD5 behavior
+        regridded_riv_pkg_data["bottom_elevation"] = _lower_bottom_elevation_to_stage(
+            regridded_riv_pkg_data["bottom_elevation"],
+            regridded_riv_pkg_data["stage"],
+        )
         # Allocate and distribute planar data if the grid is planar
         is_planar_xy = is_planar_grid(regridded_riv_pkg_data["conductance"])
         allocation_drn_data: GridDataDict = {}

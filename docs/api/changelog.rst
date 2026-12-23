@@ -29,6 +29,14 @@ Added
 Fixed
 ~~~~~
 
+- :meth:`imod.mf6.River.from_imod5_data` and the iMOD5 model and simulation
+  imports silently dropped rivers where the river bottom was above the stage
+  and a layer boundary lay between them. The river bottom is now lowered to the
+  stage before cells are allocated, as iMOD5 does.
+- :meth:`imod.mf6.River.from_imod5_data` and :meth:`imod.mf6.River.reallocate`
+  raised the river bottom to the layer bottom in all cells. This is now only
+  done in convertible cells (``icelltype != 0``), where MODFLOW 6 requires it.
+  Raising it in confined cells reduced river infiltration compared to iMOD5.
 - :class:`imod.mf6.Evapotranspiration` wrote all options on one line, so
   MODFLOW 6 read only the first option. For example, ``save_flows`` had no
   effect. Each option is now on its own line.
