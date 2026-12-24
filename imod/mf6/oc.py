@@ -1,5 +1,4 @@
 import os
-from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -36,15 +35,18 @@ class OutputControl(Package, IRegridPackage):
     ----------
     save_head : {string, integer}, or xr.DataArray of {string, integer}, optional
         String or integer indicating output control for head file (.hds)
-        If string, should be one of ["first", "last", "all"].
+        If string, should be one of ["first", "last", "all", "none"]; "none" (in a
+        time-varying setting) ends the output from that stress period on.
         If integer, interpreted as frequency.
     save_budget : {string, integer}, or xr.DataArray of {string, integer}, optional
         String or integer indicating output control for cell budgets (.cbc)
-        If string, should be one of ["first", "last", "all"].
+        If string, should be one of ["first", "last", "all", "none"]; "none" (in a
+        time-varying setting) ends the output from that stress period on.
         If integer, interpreted as frequency.
     save_concentration : {string, integer}, or xr.DataArray of {string, integer}, optional
         String or integer indicating output control for concentration file (.ucn)
-        If string, should be one of ["first", "last", "all"].
+        If string, should be one of ["first", "last", "all", "none"]; "none" (in a
+        time-varying setting) ends the output from that stress period on.
         If integer, interpreted as frequency.
     validate: {True, False}
         Flag to indicate whether the package should be validated upon
@@ -114,20 +116,23 @@ class OutputControl(Package, IRegridPackage):
         super().__init__(dict_dataset)
         self._validate_init_schemata(validate)
 
-    def _get_ocsetting(self, setting: Any) -> str:
-        """Get oc setting based on its type. If integers return f'frequency {setting}', if"""
+    def _get_ocsetting(self, setting: Any) -> str | None:
+        """Get oc setting based on its type. If integers return f'frequency {setting}', if
+        string return the string; "none" returns None: no output from that period on."""
         if isinstance(setting, (int, np.integer)) and not isinstance(setting, bool):
             return f"frequency {setting}"
         elif isinstance(setting, str):
             if setting.lower() in ["first", "last", "all"]:
                 return setting.lower()
+            elif setting.lower() == "none":
+                return None
             else:
                 raise ValueError(
-                    f"Output Control received wrong string. String should be one of ['first', 'last', 'all'], instead got {setting}"
+                    f"Output Control received wrong string. String should be one of ['first', 'last', 'all', 'none'], instead got {setting}"
                 )
         else:
             raise TypeError(
-                f"Output Control setting should be either integer or string in ['first', 'last', 'all'], instead got {setting}"
+                f"Output Control setting should be either integer or string in ['first', 'last', 'all', 'none'], instead got {setting}"
             )
 
     def _get_output_filepath(self, directory: Path, output_variable: str) -> Path:
@@ -170,21 +175,36 @@ class OutputControl(Package, IRegridPackage):
                 output_path = self._get_output_filepath(directory, output_variable)
                 d[varname] = output_path.as_posix()
 
-        periods: defaultdict[int, dict[str, str]] = defaultdict(dict)
+        # Settings per variable, keyed by the stress period in which they start.
+        settings: dict[str, dict[int, str | None]] = {}
         for datavar in ("save_head", "save_concentration", "save_budget"):
             if self.dataset[datavar].values[()] is None:
                 continue
             key = datavar.replace("_", " ")
+            settings[key] = {}
             if "time" in self.dataset[datavar].coords:
                 package_times = self.dataset[datavar].coords["time"].values
                 starts = np.searchsorted(globaltimes, package_times) + 1
                 for i, s in enumerate(starts):
                     setting = enforce_scalar(self.dataset[datavar].isel(time=i))
-                    periods[s][key] = self._get_ocsetting(setting)
-
+                    settings[key][int(s)] = self._get_ocsetting(setting)
             else:
                 setting = enforce_scalar(self.dataset[datavar])
-                periods[1][key] = self._get_ocsetting(setting)
+                settings[key][1] = self._get_ocsetting(setting)
+
+        # MODFLOW 6 replaces all output settings at every PERIOD block: a block holds
+        # the settings of every variable valid in that period, also of variables
+        # whose setting did not change, and an empty block switches all output off.
+        periods: dict[int, dict[str, str]] = {}
+        for start in sorted({s for per_var in settings.values() for s in per_var}):
+            block = {}
+            for key, per_var in settings.items():
+                valid = [s for s in per_var if s <= start]
+                if valid:
+                    value = per_var[max(valid)]
+                    if value is not None:
+                        block[key] = value
+            periods[start] = block
 
         d["periods"] = periods
 

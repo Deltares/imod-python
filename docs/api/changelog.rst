@@ -17,6 +17,9 @@ Added
   geometry, cross-sections and plots.
 - :func:`imod.data.isg_tutorials` to load example ISG data from the iMOD5
   tutorials.
+- :class:`imod.mf6.OutputControl` accepts the setting ``"none"`` in a time-varying
+  ``save_head``, ``save_budget`` or ``save_concentration``: no output of that
+  variable from that stress period on.
 - :func:`imod.formats.ipf.read_ipf` is now public. It reads a single IPF file
   without its associated files, and also returns the index column and the
   extension of the associated files. The old private name ``_read_ipf`` keeps
@@ -29,6 +32,12 @@ Added
 Fixed
 ~~~~~
 
+- :class:`imod.mf6.OutputControl` with a time-varying setting wrote PERIOD blocks
+  with only the variables whose setting changed in that period. MODFLOW 6 replaces
+  all output settings at every PERIOD block, so the output of the other variables
+  stopped from that period on (for example ``save_budget="last"`` with a
+  time-varying ``save_head``: no budget after the second setting of the head).
+  Every PERIOD block now holds the settings of all variables valid in that period.
 - :class:`imod.mf6.Evapotranspiration` wrote all options on one line, so
   MODFLOW 6 read only the first option. For example, ``save_flows`` had no
   effect. Each option is now on its own line.
