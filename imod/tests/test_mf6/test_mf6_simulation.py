@@ -79,6 +79,39 @@ def test_circle_roundtrip(circle_model, tmpdir_factory, engine):
     roundtrip(circle_model, tmpdir_factory, "circle", engine)
 
 
+@pytest.mark.parametrize("engine", ["netcdf4", "zarr", "zarr.zip"])
+@pytest.mark.parametrize("transient", [False, True])
+def test_ats_roundtrip(transient_twri_model, tmp_path, engine, transient):
+    # Arrange
+    simulation = transient_twri_model
+    globaltimes = simulation["time_discretization"]["time"].values
+    dt_init = 0.1
+    if transient:
+        dt_init = xr.DataArray([0.1, 0.5], coords={"time": globaltimes}, dims=("time",))
+    simulation["ats"] = imod.mf6.AdaptiveTimeStepping(
+        dt_init=dt_init,
+        dt_min=0.01,
+        dt_max=10.0,
+        dt_multiplier=2.0,
+        dt_fail_divisor=5.0,
+    )
+    # Act
+    simulation.dump(tmp_path / "dump", engine=engine)
+    back = imod.mf6.Modflow6Simulation.from_file(
+        tmp_path / "dump" / f"{simulation.name}.toml"
+    )
+    # Assert
+    assert isinstance(back["ats"], imod.mf6.AdaptiveTimeStepping)
+    xr.testing.assert_identical(back["ats"].dataset, simulation["ats"].dataset)
+    # The reloaded simulation should write the same ATS and TDIS files.
+    simulation.write(tmp_path / "original")
+    back.write(tmp_path / "reloaded")
+    for filename in ("ats.ats", "time_discretization.tdis"):
+        original = (tmp_path / "original" / filename).read_text()
+        reloaded = (tmp_path / "reloaded" / filename).read_text()
+        assert original == reloaded
+
+
 def test_dump_version_number__version_written(twri_model, tmpdir_factory):
     # Arrange
     tmp_path = tmpdir_factory.mktemp("twri")
