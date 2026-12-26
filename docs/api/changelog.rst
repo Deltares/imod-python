@@ -54,6 +54,9 @@ Fixed
 - :meth:`imod.mf6.Modflow6Simulation.split` did not remove connections to
   inactive cells from an exchange that came after an exchange that became
   empty.
+- :meth:`imod.mf6.Modflow6Simulation.dump` raised a ``ValueError`` after
+  :meth:`imod.mf6.Modflow6Simulation.write` for simulations with an
+  :class:`imod.mf6.AdaptiveTimeStepping` package.
 - :meth:`imod.mf6.GroundwaterFlowModel.clip_box` with ``state_for_boundary``
   kept packages that became empty after clipping. The clipped model then failed
   validation.
@@ -99,6 +102,8 @@ Fixed
   raised a ``NotImplementedError`` for lazily loaded (dask) data, for example
   after :meth:`imod.mf6.Modflow6Simulation.from_file`. This also affected
   ``clip_box`` of models and simulations.
+- :meth:`imod.mf6.Modflow6Simulation.from_file` raised a ``KeyError`` for
+  simulations dumped with an :class:`imod.mf6.AdaptiveTimeStepping` package.
 
 [1.2.1] - 2026-12-21
 --------------------
