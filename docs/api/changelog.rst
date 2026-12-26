@@ -54,6 +54,9 @@ Fixed
 - :meth:`imod.mf6.Modflow6Simulation.split` did not remove connections to
   inactive cells from an exchange that came after an exchange that became
   empty.
+- :meth:`imod.mf6.Modflow6Simulation.dump` raised a ``ValueError`` after
+  :meth:`imod.mf6.Modflow6Simulation.write` for simulations with an
+  :class:`imod.mf6.AdaptiveTimeStepping` package.
 - :meth:`imod.mf6.GroundwaterFlowModel.clip_box` with ``state_for_boundary``
   kept packages that became empty after clipping. The clipped model then failed
   validation.
