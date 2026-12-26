@@ -99,6 +99,8 @@ Fixed
   raised a ``NotImplementedError`` for lazily loaded (dask) data, for example
   after :meth:`imod.mf6.Modflow6Simulation.from_file`. This also affected
   ``clip_box`` of models and simulations.
+- :meth:`imod.mf6.Modflow6Simulation.from_file` raised a ``KeyError`` for
+  simulations dumped with an :class:`imod.mf6.AdaptiveTimeStepping` package.
 
 [1.2.1] - 2026-12-21
 --------------------
