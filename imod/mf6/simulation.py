@@ -1176,6 +1176,7 @@ class Modflow6Simulation(collections.UserDict[str, Any], ISimulation):
                 GroundwaterFlowModel,
                 GroundwaterTransportModel,
                 imod.mf6.TimeDiscretization,
+                imod.mf6.AdaptiveTimeStepping,
                 imod.mf6.Solution,
                 imod.mf6.GWFGWF,
                 imod.mf6.GWFGWT,
