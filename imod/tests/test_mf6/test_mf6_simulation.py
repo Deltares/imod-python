@@ -124,6 +124,27 @@ def test_dump_version_number__version_written(twri_model, tmpdir_factory):
     assert toml_content["version"]["imod-python"] == get_version()
 
 
+def test_dump_after_write_with_ats(transient_twri_model, tmp_path):
+    # Arrange
+    simulation = transient_twri_model
+    simulation["ats"] = imod.mf6.AdaptiveTimeStepping(
+        dt_init=0.1, dt_min=0.01, dt_max=10.0
+    )
+    expected = simulation["time_discretization"].dataset.copy()
+    # Act
+    simulation.write(tmp_path / "write")
+    simulation.dump(tmp_path / "dump")
+    # Assert
+    tdis_content = (tmp_path / "write" / "time_discretization.tdis").read_text()
+    assert "ats6 filein ats.ats" in tdis_content
+    # Writing should not change the package, and it should be dumped unchanged.
+    xr.testing.assert_identical(simulation["time_discretization"].dataset, expected)
+    back = imod.mf6.TimeDiscretization.from_file(
+        tmp_path / "dump" / "time_discretization.nc"
+    )
+    xr.testing.assert_identical(back.dataset, expected)
+
+
 def test_from_file_version_logged__version_in_dumped(twri_model, tmpdir_factory):
     """
     Tested if a warning is thrown when there is a mismatch between version
