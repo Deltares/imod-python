@@ -297,18 +297,21 @@ class Modflow6Simulation(collections.UserDict[str, Any], ISimulation):
     def _write_tdis_package(
         self, globaltimes: np.ndarray, write_context: WriteContext
     ) -> None:
-        """Write time discretization package, and set/clear ats filename if needed"""
+        """Write time discretization package, with the ats filename if needed"""
+        timedis = self["time_discretization"]
         ats_pkgname = self._get_pkgkey("ats")
         if ats_pkgname:
-            self["time_discretization"]._set_ats_filename(ats_pkgname, write_context)
-        else:
-            # Make sure no ats_filename is set (in case it was set before)
-            self["time_discretization"]._clear_ats_filename()
-        self["time_discretization"]._write(
-            pkgname="time_discretization",
-            globaltimes=globaltimes,
-            write_context=write_context,
-        )
+            timedis._set_ats_filename(ats_pkgname, write_context)
+        try:
+            timedis._write(
+                pkgname="time_discretization",
+                globaltimes=globaltimes,
+                write_context=write_context,
+            )
+        finally:
+            # The ats_filename is only valid for this write. Clear it, because
+            # the path cannot be stored when dumping the simulation.
+            timedis._clear_ats_filename()
 
     @standard_log_decorator()
     def write(
