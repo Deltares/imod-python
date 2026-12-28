@@ -126,10 +126,16 @@ class BoundaryCondition(Package, IBoundaryCondition, abc.ABC):
 
     def _write_datafile(
         self, outpath: pathlib.Path, ds: GridDataset, binary: bool
-    ) -> None:
+    ) -> int:
         """
-        Writes a modflow6 binary data file
+        Writes a modflow6 binary data file. Returns the number of records
+        written.
         """
+        # Compute all variables of the stress period together: with dask-backed
+        # data, accessing ``.values`` per variable would evaluate the task
+        # graph they share (e.g. a common source of head and conductance) once
+        # per variable.
+        ds = ds.compute()
         layer = ds["layer"].values if "layer" in ds.coords else None
         arrdict = self._ds_to_arrdict(ds)
         struct_array = self._to_struct_array(arrdict, layer)
@@ -138,6 +144,7 @@ class BoundaryCondition(Package, IBoundaryCondition, abc.ABC):
             self._write_binaryfile(outpath, struct_array)
         else:
             self._write_textfile(outpath, struct_array)
+        return int(struct_array.size)
 
     def _ds_to_arrdict(self, ds: GridDataset) -> dict[str, np.ndarray]:
         for datavar in ds.data_vars:
@@ -276,7 +283,10 @@ class BoundaryCondition(Package, IBoundaryCondition, abc.ABC):
         bin_ds = self._get_bin_ds()
         # construct the rest (dict for render)
         d = self._get_pkg_options(d)
-        d["maxbound"] = self._max_active_n()
+        # _write writes the period data first and keeps the largest number of
+        # records, so that the data need not be computed again to count them.
+        maxbound = getattr(self, "_written_maxbound", None)
+        d["maxbound"] = self._max_active_n() if maxbound is None else maxbound
         d["periods"] = self._period_paths(
             directory, pkgname, globaltimes, bin_ds, binary
         )
@@ -288,9 +298,14 @@ class BoundaryCondition(Package, IBoundaryCondition, abc.ABC):
 
     def _write_perioddata(
         self, directory: pathlib.Path, pkgname: str, binary: bool
-    ) -> None:
+    ) -> int | None:
+        """
+        Writes the data file of every stress period. Returns the largest
+        number of records of a stress period (maxbound), or None when the
+        package has no period data.
+        """
         if len(self._get_period_varnames()) == 0:
-            return
+            return None
         bin_ds = self._get_bin_ds()
 
         if binary:
@@ -299,14 +314,17 @@ class BoundaryCondition(Package, IBoundaryCondition, abc.ABC):
             ext = "dat"
 
         if "time" in bin_ds:  # one of bin_ds has time
+            maxbound = 0
             for i in range(len(self.dataset.time)):
                 path = directory / pkgname / f"{self._pkg_id}-{i}.{ext}"
-                self._write_datafile(
+                n = self._write_datafile(
                     path, bin_ds.isel(time=i), binary=binary
                 )  # one timestep
+                maxbound = max(maxbound, n)
         else:
             path = directory / pkgname / f"{self._pkg_id}.{ext}"
-            self._write_datafile(path, bin_ds, binary=binary)
+            maxbound = self._write_datafile(path, bin_ds, binary=binary)
+        return maxbound
 
     def _write(
         self,
@@ -315,19 +333,25 @@ class BoundaryCondition(Package, IBoundaryCondition, abc.ABC):
         write_context: WriteContext,
     ) -> None:
         """
-        writes the blockfile and binary data
+        writes the binary data and the blockfile
 
         directory is modelname
+
+        The period data are written first: the blockfile needs maxbound, the
+        largest number of records of a stress period, which is then known
+        without computing the (possibly lazy) data a second time.
         """
-
-        super()._write(pkgname, globaltimes, write_context)
         directory = write_context.write_directory
-
-        self._write_perioddata(
+        maxbound = self._write_perioddata(
             directory=directory,
             pkgname=pkgname,
             binary=write_context.use_binary,
         )
+        self._written_maxbound = maxbound
+        try:
+            super()._write(pkgname, globaltimes, write_context)
+        finally:
+            self._written_maxbound = None
 
     def _get_period_varnames(self) -> list[str]:
         """
