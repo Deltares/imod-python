@@ -100,6 +100,16 @@ Fixed
   after :meth:`imod.mf6.Modflow6Simulation.from_file`. This also affected
   ``clip_box`` of models and simulations.
 
+Changed
+~~~~~~~
+
+- Writing list-based boundary condition packages (e.g.
+  :class:`imod.mf6.GeneralHeadBoundary`, :class:`imod.mf6.Drainage`,
+  :class:`imod.mf6.River`, :class:`imod.mf6.Recharge`) with dask-backed data
+  is faster: the variables of a stress period are computed together, once,
+  and ``maxbound`` is taken from the written records instead of from a separate
+  pass over all stress periods. The files written are unchanged.
+
 [1.2.1] - 2026-12-21
 --------------------
 
