@@ -21,7 +21,13 @@ class MobileStorageTransfer(Package, IRegridPackage):
     Parameters
     ----------
     porosity: array of floats (xr.DataArray)
-        volume of interconnected voids per volume of rock (percentage).
+        volume of interconnected voids per volume of rock (percentage). If the
+        model has one or more :class:`imod.mf6.ImmobileStorageTransfer`
+        packages, this is the porosity of the mobile domain: the mobile domain
+        pore volume per mobile domain volume. The mobile domain is the part of
+        the cell that is not immobile, so the mobile pore volume per cell volume
+        is this porosity times one minus the sum of the immobile volume
+        fractions.
     decay : array of floats (xr.DataArray, optional)
         is the rate coefficient for first or zero-order decay for the aqueous phase of the mobile domain.
         A negative value indicates solute production. The dimensions of decay for first-order decay is one
