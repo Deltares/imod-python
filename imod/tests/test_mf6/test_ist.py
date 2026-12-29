@@ -35,6 +35,7 @@ def grid_array():
 def test_ist_simple(grid_array):
     grid = grid_array
     immobile_porosity = xr.full_like(grid, dtype=np.float64, fill_value=0.1)
+    volume_fraction = xr.full_like(grid, dtype=np.float64, fill_value=0.3)
     mobile_immobile_mass_transfer_rate = xr.full_like(
         grid, dtype=np.float64, fill_value=88.0
     )
@@ -42,6 +43,7 @@ def test_ist_simple(grid_array):
         initial_immobile_concentration=0.0,
         immobile_porosity=immobile_porosity,
         mobile_immobile_mass_transfer_rate=mobile_immobile_mass_transfer_rate,
+        volume_fraction=volume_fraction,
         validate=False,
     )
     directory = pathlib.Path("mymodel")
@@ -57,8 +59,10 @@ def test_ist_simple(grid_array):
         begin griddata
           cim
             constant 0.0
-          thetaim
-            open/close mymodel/ist/thetaim.dat
+          porosity
+            open/close mymodel/ist/porosity.dat
+          volfrac
+            open/close mymodel/ist/volfrac.dat
           zetaim
             open/close mymodel/ist/zetaim.dat
         end griddata"""
@@ -69,6 +73,7 @@ def test_ist_simple(grid_array):
 def test_ist_print_format(grid_array):
     grid = grid_array
     immobile_porosity = xr.full_like(grid, dtype=np.float64, fill_value=0.1)
+    volume_fraction = xr.full_like(grid, dtype=np.float64, fill_value=0.3)
     mobile_immobile_mass_transfer_rate = xr.full_like(
         grid, dtype=np.float64, fill_value=88.0
     )
@@ -76,6 +81,7 @@ def test_ist_print_format(grid_array):
         initial_immobile_concentration=0.0,
         immobile_porosity=immobile_porosity,
         mobile_immobile_mass_transfer_rate=mobile_immobile_mass_transfer_rate,
+        volume_fraction=volume_fraction,
         columns=5,
         width=12,
         digits=4,
@@ -99,6 +105,7 @@ def test_ist_print_format(grid_array):
 def test_ist_elaborate(grid_array):
     grid = grid_array
     immobile_porosity = xr.full_like(grid, dtype=np.float64, fill_value=0.1)
+    volume_fraction = xr.full_like(grid, dtype=np.float64, fill_value=0.3)
     initial_immobile_concentration = xr.full_like(
         grid, dtype=np.float64, fill_value=0.2
     )
@@ -114,6 +121,7 @@ def test_ist_elaborate(grid_array):
         initial_immobile_concentration=initial_immobile_concentration,
         immobile_porosity=immobile_porosity,
         mobile_immobile_mass_transfer_rate=mobile_immobile_mass_transfer_rate,
+        volume_fraction=volume_fraction,
         save_flows=False,
         budgetbinfile="mybudgetfile.txt",
         budgetcsvfile="budgetcsvfile.csv",
@@ -144,8 +152,10 @@ def test_ist_elaborate(grid_array):
         begin griddata
           cim
             open/close mymodel/ist/cim.dat
-          thetaim
-            open/close mymodel/ist/thetaim.dat
+          porosity
+            open/close mymodel/ist/porosity.dat
+          volfrac
+            open/close mymodel/ist/volfrac.dat
           zetaim
             open/close mymodel/ist/zetaim.dat
           decay
@@ -159,3 +169,29 @@ def test_ist_elaborate(grid_array):
         end griddata"""
     )
     assert actual == expected
+
+
+def test_ist_run(
+    flow_transport_simulation: imod.mf6.Modflow6Simulation, tmp_path: pathlib.Path
+):
+    # MODFLOW 6.5.0 and later read POROSITY and VOLFRAC instead of THETAIM.
+    simulation = flow_transport_simulation
+    transport_model = simulation["tpt_a"]
+    like = transport_model["dis"]["idomain"].astype(np.float64)
+    transport_model["ist"] = imod.mf6.ImmobileStorageTransfer(
+        initial_immobile_concentration=xr.full_like(like, 0.5),
+        immobile_porosity=xr.full_like(like, 0.3),
+        mobile_immobile_mass_transfer_rate=xr.full_like(like, 1.0e-3),
+        volume_fraction=xr.full_like(like, 0.2),
+        # The MST package of the fixture has first-order decay and a bulk
+        # density; MODFLOW 6 requires the IST package to match.
+        decay=xr.full_like(like, 0.0),
+        decay_sorbed=xr.full_like(like, 0.0),
+        first_order_decay=True,
+    )
+    simulation.write(tmp_path)
+    simulation.run()
+
+    concentration = simulation.open_concentration()
+    assert np.isfinite(concentration.isel(time=-1).values).all()
+    assert (tmp_path / "cim.dat").exists()

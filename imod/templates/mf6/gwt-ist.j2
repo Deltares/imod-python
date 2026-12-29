@@ -19,8 +19,10 @@ end options
 begin griddata
 {% if cim is defined %}  cim{% if cim_layered %} layered{% endif %}
 {% for x in cim %}    {{x}}
-{% endfor -%}{% endif %}  thetaim{% if thetaim_layered %} layered{% endif %}
-{% for x in thetaim %}    {{x}}
+{% endfor -%}{% endif %}  porosity{% if porosity_layered %} layered{% endif %}
+{% for x in porosity %}    {{x}}
+{% endfor %}  volfrac{% if volfrac_layered %} layered{% endif %}
+{% for x in volfrac %}    {{x}}
 {% endfor %}  zetaim{% if zetaim_layered %} layered{% endif %}
 {% for x in zetaim %}    {{x}}
 {% endfor -%}

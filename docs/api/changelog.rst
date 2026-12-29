@@ -26,6 +26,22 @@ Added
   listing the iMOD5 project file entries which are not supported and therefore
   skipped.
 
+Changed
+~~~~~~~
+
+- :class:`imod.mf6.ImmobileStorageTransfer` has a new required argument
+  ``volume_fraction``, the fraction of the cell volume that consists of the
+  immobile domain. ``immobile_porosity`` is now the pore volume per immobile
+  domain volume instead of per cell volume. The package writes ``POROSITY``
+  and ``VOLFRAC`` instead of ``THETAIM``, so that MODFLOW 6.5.0 and later can
+  read it. MODFLOW 6 reduces the mobile pore volume by the volume fractions:
+  it is the porosity of :class:`imod.mf6.MobileStorageTransfer` times one
+  minus the sum of the volume fractions. To keep the results of an existing
+  model, use ``immobile_porosity * volume_fraction`` equal to the old
+  ``immobile_porosity``, and divide the old porosity of
+  :class:`imod.mf6.MobileStorageTransfer` by one minus the sum of the volume
+  fractions.
+
 Fixed
 ~~~~~
 

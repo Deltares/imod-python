@@ -25,11 +25,19 @@ class ImmobileStorageTransfer(Package):
         initial concentration of the immobile domain in mass per length cubed
         (cim).
     immobile_porosity : array of floats (xr.DataArray)
-        porosity of the immobile domain specified as the volume of immobile
-        pore space per total volume (dimensionless) (thetaim).
+        porosity of the immobile domain specified as the immobile domain pore
+        volume per immobile domain volume (dimensionless) (porosity).
     mobile_immobile_mass_transfer_rate: array of floats (xr.DataArray)
         mass transfer rate coefficient between the mobile and immobile domains,
         in dimensions of per time (zetaim).
+    volume_fraction: array of floats (xr.DataArray)
+        fraction of the cell volume that consists of this immobile domain
+        (dimensionless) (volfrac). The sum of the volume fractions of all
+        immobile domains must be less than one. MODFLOW 6 versions before
+        6.5.0 used the immobile pore volume per cell volume (thetaim) instead;
+        this equals ``immobile_porosity * volume_fraction``. The porosity of
+        the :class:`imod.mf6.MobileStorageTransfer` package is then the
+        porosity of the mobile domain.
     decay: array of floats (xr.DataArray).
         is the rate coefficient for first or zero-order decay for the aqueous
         phase of the immobile domain. A negative value indicates solute
@@ -104,6 +112,7 @@ class ImmobileStorageTransfer(Package):
     _grid_data = {
         "initial_immobile_concentration": np.float64,
         "immobile_porosity": np.float64,
+        "volume_fraction": np.float64,
         "mobile_immobile_mass_transfer_rate": np.float64,
         "decay": np.float64,
         "decay_sorbed": np.float64,
@@ -113,7 +122,8 @@ class ImmobileStorageTransfer(Package):
 
     _keyword_map = {
         "initial_immobile_concentration": "cim",
-        "immobile_porosity": "thetaim",
+        "immobile_porosity": "porosity",
+        "volume_fraction": "volfrac",
         "mobile_immobile_mass_transfer_rate": "zetaim",
         "decay": "decay",
         "decay_sorbed": "decay_sorbed",
@@ -128,6 +138,11 @@ class ImmobileStorageTransfer(Package):
             PKG_DIMS_SCHEMA,
         ],
         "immobile_porosity": [
+            DTypeSchema(np.floating),
+            IndexesSchema(),
+            PKG_DIMS_SCHEMA,
+        ],
+        "volume_fraction": [
             DTypeSchema(np.floating),
             IndexesSchema(),
             PKG_DIMS_SCHEMA,
@@ -169,6 +184,11 @@ class ImmobileStorageTransfer(Package):
             AllValueSchema("<", 1.0),
             IdentityNoDataSchema(other="idomain", is_other_notnull=(">", 0)),
         ],
+        "volume_fraction": [
+            AllValueSchema(">=", 0.0),
+            AllValueSchema("<", 1.0),
+            IdentityNoDataSchema(other="idomain", is_other_notnull=(">", 0)),
+        ],
         "mobile_immobile_mass_transfer_rate": [
             AllValueSchema(">=", 0.0),
             IdentityNoDataSchema(other="idomain", is_other_notnull=(">", 0)),
@@ -192,6 +212,7 @@ class ImmobileStorageTransfer(Package):
         initial_immobile_concentration: xr.DataArray,
         immobile_porosity: xr.DataArray,
         mobile_immobile_mass_transfer_rate: xr.DataArray,
+        volume_fraction: xr.DataArray,
         decay: xr.DataArray | None = None,
         decay_sorbed: xr.DataArray | None = None,
         bulk_density: xr.DataArray | None = None,
@@ -234,6 +255,7 @@ class ImmobileStorageTransfer(Package):
             "initial_immobile_concentration": initial_immobile_concentration,
             "mobile_immobile_mass_transfer_rate": mobile_immobile_mass_transfer_rate,
             "immobile_porosity": immobile_porosity,
+            "volume_fraction": volume_fraction,
             "decay": decay,
             "decay_sorbed": decay_sorbed,
             "bulk_density": bulk_density,
